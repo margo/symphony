@@ -240,7 +240,7 @@ func (s *DeviceManager) OnDeploymentStatus(ctx context.Context, deviceClientId, 
 		return fmt.Errorf("deviceClientId, deploymentId, targetID, and status are required")
 	}
 
-	deviceLogger.InfoCtx(ctx, "OnDeploymentStatus: Received status update - device: %s, targetID: %s, deployment: %s, state: %s, adoptedManifestVersion: %d",
+	deviceLogger.InfofCtx(ctx, "OnDeploymentStatus: Received status update - device: %s, targetID: %s, deployment: %s, state: %s, adoptedManifestVersion: %d",
 		deviceClientId, targetID, deploymentId, state, adoptedManifestVersion)
 
 	// Get deployment
@@ -336,7 +336,7 @@ func (dm *DeviceManager) OnboardDevice(ctx context.Context, targetSpiffeId strin
 	}
 
 	// Log successful onboarding
-	deviceLogger.InfofCtx(context.Background(), "Successfully onboarded device", "deviceid", capabilities.Properties.Id)
+	deviceLogger.InfofCtx(context.Background(), "Successfully onboarded device deviceId %s", capabilities.Properties.Id)
 
 	return nil
 }
@@ -369,7 +369,7 @@ func (dm *DeviceManager) ListDevices(ctx context.Context) (margoNonStdAPI.Device
 			},
 		})
 	}
-	deviceLogger.DebugfCtx(ctx, "Devices: ", len(devices.Items))
+	deviceLogger.DebugfCtx(ctx, "Devices count: %d", len(devices.Items))
 	return devices, nil
 }
 

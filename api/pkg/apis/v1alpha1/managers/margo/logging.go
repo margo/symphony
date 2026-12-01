@@ -2,22 +2,15 @@ package margo
 
 import (
 	"fmt"
+	"reflect"
 	"strings"
 
 	"github.com/eclipse-symphony/symphony/coa/pkg/logger"
 )
 
-// Logger is the interface used across the margo package so that
-// managers and state machines don't depend on a concrete logger type.
-type Logger interface {
-	Debug(msg string, kv ...interface{})
-	Info(msg string, kv ...interface{})
-	Warn(msg string, kv ...interface{})
-	Error(msg string, kv ...interface{})
-}
-
-// kvLogger wraps the Symphony logger and formats "msg", key, value, key, value...
-// into a single readable line: "msg key value key value".
+// kvLogger wraps the Symphony logger and turns
+// ("msg", key, value, key, value...) into one readable line:
+// "msg key value key value".
 type kvLogger struct {
 	base logger.Logger
 }
@@ -26,7 +19,7 @@ func newKVLogger(name string) *kvLogger {
 	return &kvLogger{base: logger.NewLogger(name)}
 }
 
-func format(msg string, kv ...interface{}) string {
+func formatKV(msg string, kv ...interface{}) string {
 	var sb strings.Builder
 	sb.WriteString(msg)
 	for i := 0; i < len(kv); i += 2 {
@@ -34,13 +27,28 @@ func format(msg string, kv ...interface{}) string {
 		sb.WriteString(fmt.Sprint(kv[i]))
 		if i+1 < len(kv) {
 			sb.WriteString(" ")
-			sb.WriteString(fmt.Sprint(kv[i+1]))
+			sb.WriteString(fmt.Sprint(derefValue(kv[i+1])))
 		}
 	}
 	return sb.String()
 }
 
-func (l *kvLogger) Debug(msg string, kv ...interface{}) { l.base.Debug(format(msg, kv...)) }
-func (l *kvLogger) Info(msg string, kv ...interface{})  { l.base.Info(format(msg, kv...)) }
-func (l *kvLogger) Warn(msg string, kv ...interface{})  { l.base.Warn(format(msg, kv...)) }
-func (l *kvLogger) Error(msg string, kv ...interface{}) { l.base.Error(format(msg, kv...)) }
+// derefValue unwraps pointers so values print as "app-1" and not "0xc000123abc".
+func derefValue(v interface{}) interface{} {
+	rv := reflect.ValueOf(v)
+	for rv.IsValid() && rv.Kind() == reflect.Ptr {
+		if rv.IsNil() {
+			return "<nil>"
+		}
+		rv = rv.Elem()
+	}
+	if !rv.IsValid() {
+		return "<nil>"
+	}
+	return rv.Interface()
+}
+
+func (l *kvLogger) Debug(msg string, kv ...interface{}) { l.base.Debug(formatKV(msg, kv...)) }
+func (l *kvLogger) Info(msg string, kv ...interface{})  { l.base.Info(formatKV(msg, kv...)) }
+func (l *kvLogger) Warn(msg string, kv ...interface{})  { l.base.Warn(formatKV(msg, kv...)) }
+func (l *kvLogger) Error(msg string, kv ...interface{}) { l.base.Error(formatKV(msg, kv...)) }
