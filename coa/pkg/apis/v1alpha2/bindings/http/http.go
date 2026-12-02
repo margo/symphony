@@ -306,7 +306,7 @@ func (h *HttpBinding) Launch(config HttpBindingConfig, endpoints []v1alpha2.Endp
 
 		h.trustBundleCacher = tbc
 
-		err = validators.ValidateSpiffeIDWithTrustDomain(spiffeId, tbc.GetTrustDomain(), validators.PrincipalWFMClient)
+		err = validators.ValidateSpiffeIDWithTrustDomain(spiffeId, tbc.GetTrustDomain(), validators.PrincipalWFM)
 		if err != nil {
 			return fmt.Errorf("failed to validate spiffeId with trust domain, err: %w", err)
 		}
