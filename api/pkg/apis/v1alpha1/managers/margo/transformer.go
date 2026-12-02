@@ -7,12 +7,11 @@ import (
 	"strings"
 
 	"github.com/eclipse-symphony/symphony/api/pkg/apis/v1alpha1/model"
-	"github.com/eclipse-symphony/symphony/coa/pkg/logger"
 	margoNonStdAPI "github.com/margo/sandbox/non-standard/generatedCode/wfm/nbi"
 	"github.com/margo/sandbox/standard/generatedCode/wfm/sbi"
 )
 
-var transformerLogger = logger.NewLogger("coa.runtime")
+var transformerLogger = newKVLogger("coa.runtime")
 
 // ConversionContext holds minimal data needed from appPkg for conversion
 type ConversionContext struct {
@@ -33,11 +32,7 @@ func (t *MargoTransformer) AppPackageToSymphonyObjects(
 	dbRow AppPackageDatabaseRow,
 	resources map[string][]byte,
 ) (*model.CatalogState, *model.SolutionState, *model.SolutionContainerState, error) {
-	transformerLogger.Info("Starting Symphony transformation",
-		"appId", dbRow.AppDescription.Id,
-		"appName", dbRow.AppDescription.Metadata.Name,
-		"packageId", *dbRow.PackageRequest.Id)
-
+	
 	// Validate required data
 	if dbRow.AppDescription == nil {
 		return nil, nil, nil, fmt.Errorf("app description is required for transformation")
@@ -45,6 +40,11 @@ func (t *MargoTransformer) AppPackageToSymphonyObjects(
 	if dbRow.PackageRequest.Id == nil {
 		return nil, nil, nil, fmt.Errorf("package ID is required for transformation")
 	}
+
+	transformerLogger.Info("Starting Symphony transformation",
+		"appId", dbRow.AppDescription.Id,
+		"appName", dbRow.AppDescription.Metadata.Name,
+		"packageId", *dbRow.PackageRequest.Id)
 
 	appDesc := *dbRow.AppDescription
 
@@ -566,7 +566,7 @@ func (t *MargoTransformer) MergeWithAppPackage(req *margoNonStdAPI.ApplicationDe
 
 	for i := range req.Spec.DeploymentProfile.Components {
 		if err := t.mergeComponent(&req.Spec.DeploymentProfile.Components[i], appComponents, targetProfile.Type); err != nil {
-			deploymentLogger.Warn("Failed to merge component", "index", i, "error", err)
+			transformerLogger.Warn("Failed to merge component", "index", i, "error", err)
 			return err
 		}
 	}
@@ -576,7 +576,7 @@ func (t *MargoTransformer) MergeWithAppPackage(req *margoNonStdAPI.ApplicationDe
 		appPkgParams = *appPkg.Description.Parameters
 	}
 	if err := t.mergeParameters(req.Spec.Parameters, appPkgParams); err != nil {
-		deploymentLogger.Warn("Failed to merge parameters", "error", err)
+		transformerLogger.Warn("Failed to merge parameters", "error", err)
 		return err
 	}
 

@@ -126,6 +126,30 @@ func (l *coaLogger) WithLogType(logType string) Logger {
 	return l
 }
 
+// WithFields returns a child logger that emits the given fields as separate
+// keys in every log line. extraCallerSkip is the number of extra wrapper
+// frames between the real caller and this logger (use 1 for a thin wrapper),
+// so the "caller" field still points at the real call site.
+func (l *coaLogger) WithFields(fields map[string]interface{}, extraCallerSkip uint) Logger {
+	l.sharedFieldsLock.Lock()
+	defer l.sharedFieldsLock.Unlock()
+
+	merged := make(logrus.Fields, len(l.sharedFields)+len(fields))
+	for k, v := range l.sharedFields {
+		merged[k] = v
+	}
+	for k, v := range fields {
+		merged[k] = v
+	}
+
+	return &coaLogger{
+		name:         l.name,
+		logger:       l.logger,
+		sharedFields: merged,
+		callerSkip:   l.callerSkip + extraCallerSkip,
+	}
+}
+
 func (l *coaLogger) GetSharedFields() logrus.Fields {
 	l.sharedFieldsLock.Lock()
 	defer l.sharedFieldsLock.Unlock()

@@ -24,7 +24,7 @@ import (
 	margoUtils "github.com/margo/sandbox/non-standard/pkg/utils"
 )
 
-var appPkgLogger = logger.NewLogger("coa.runtime")
+var appPkgLogger = newKVLogger("coa.runtime")
 
 type ApplicationPackage struct {
 	Package     margoNonStdAPI.ApplicationPackageManifestResp
@@ -71,8 +71,8 @@ func (s *AppPkgManager) Init(
 	)
 	appPkgLogger.Debug("MargoDatabase initialized successfully")
 
-	s.StateMachine = NewAppPkgStateMachine(s.Database, appPkgLogger)
-	appPkgLogger.Debug("MargoTransformer initialized successfully")
+	s.StateMachine = NewAppPkgStateMachine(s.Database, logger.NewLogger("coa.runtime"))
+	appPkgLogger.Debug("AppPkgStateMachine initialized successfully")
 
 	s.Transformer = NewMargoTransformer()
 	appPkgLogger.Debug("MargoTransformer initialized successfully")
