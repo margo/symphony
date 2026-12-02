@@ -1,22 +1,22 @@
 package margo
 
-import "testing"
+import (
+	"testing"
+	"time"
+)
 
-func TestFormatKV(t *testing.T) {
-	id := "56335cd7-c7b6-45b5-895d-41ed58087934"
-	got := formatKV("Phase 1: Parsing OCI repository configuration", "packageId", id)
-	want := "Phase 1: Parsing OCI repository configuration packageId 56335cd7-c7b6-45b5-895d-41ed58087934"
-	if got != want {
-		t.Fatalf("got %q want %q", got, want)
+func TestFormatKVFallback(t *testing.T) {
+	got := formatKV("Phase 1", "packageId", "abc")
+	if got != "Phase 1 packageId abc" {
+		t.Fatalf("got %q", got)
 	}
+}
 
+func TestToFields(t *testing.T) {
 	s := "app-1"
-	if got := formatKV("x", "appId", &s); got != "x appId app-1" {
-		t.Fatalf("pointer not dereferenced: %q", got)
-	}
-
 	var np *string
-	if got := formatKV("x", "appId", np); got != "x appId <nil>" {
-		t.Fatalf("nil pointer: %q", got)
+	f := toFields("appId", &s, "nilVal", np, "d", 96*time.Millisecond)
+	if f["appId"] != "app-1" || f["nilVal"] != nil || f["d"] != "96ms" {
+		t.Fatalf("unexpected fields: %#v", f)
 	}
 }
