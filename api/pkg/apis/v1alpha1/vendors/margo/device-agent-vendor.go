@@ -290,8 +290,8 @@ func (self *DeviceAgentVendor) onDeploymentStatusUpdate(request v1alpha2.COARequ
 			fmt.Sprintf("/api/v1/deployments/%s/status", deploymentId),
 		))
 	}
-	if statusReq.DeviceId != nil && *statusReq.DeviceId != "" {
-		targetID = *statusReq.DeviceId
+	if statusReq.WorkloadTargetId != "" {
+		targetID = statusReq.WorkloadTargetId
 	}
 
 	if err := self.DeviceManager.OnDeploymentStatus(pCtx, deviceClientId, targetID, deploymentId, string(statusReq.Status.State), uint64(statusReq.AdoptedManifestVersion)); err != nil {
