@@ -563,7 +563,7 @@ func displayDevicesTable(resp nbi.DeviceListResp, eligibilityMarker bool) {
 	t.SetOutputMirror(os.Stdout)
 
 	tr := table.Row{
-		"ID", "Client SpiffeId", "Characteristics", "Deployment Type", "State", "CreatedAt",
+		"Workload target ID", "Client SpiffeId", "Characteristics", "Deployment Type", "State", "CreatedAt",
 	}
 	if eligibilityMarker {
 		tr = append(tr, "Eligible")
@@ -599,7 +599,7 @@ func displayDevicesTable(resp nbi.DeviceListResp, eligibilityMarker bool) {
 	})
 
 	t.SetColumnConfigs([]table.ColumnConfig{
-		{Number: 1, WidthMax: 70}, // ID
+		{Number: 1, WidthMax: 70}, // workloadtarget ID
 		{Number: 2, WidthMax: 70}, // Client SpiffeId
 		{Number: 3, WidthMax: 28}, // Characteristics
 		{Number: 4, WidthMax: 28}, // Deployment Type
@@ -709,7 +709,7 @@ func displayDeploymentsTable(resp nbi.ApplicationDeploymentListResp) {
 
 	// Set headers
 	t.AppendHeader(table.Row{
-		"ID", "Name", "Pkg", "Device", "Op", "RunningState", "Updated",
+		"Deployment ID", "Name", "Pkg", "Device", "Op", "RunningState", "Updated",
 	})
 
 	// Add data rows
@@ -762,7 +762,7 @@ func displayDeploymentsTable(resp nbi.ApplicationDeploymentListResp) {
 
 	// Configure column settings
 	t.SetColumnConfigs([]table.ColumnConfig{
-		{Number: 1, WidthMax: 48}, // ID
+		{Number: 1, WidthMax: 48}, // DeploymentID
 		{Number: 2, WidthMax: 25}, // Name
 		{Number: 3, WidthMax: 35}, // Pkg
 		{Number: 4, WidthMax: 35}, // Device
