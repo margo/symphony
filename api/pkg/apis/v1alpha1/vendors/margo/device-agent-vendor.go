@@ -283,7 +283,7 @@ func (self *DeviceAgentVendor) onDeploymentStatusUpdate(request v1alpha2.COARequ
 	}
 
 	// workloadTargetSpiffeID is the SPIFFE ID of the workloadTarget making the request.
-	targetID, err := self.retrieveTargetIdFromSpiffeId(pCtx, workloadTargetSpiffeID)
+	targetID, err := self.extractWorkloadTargetIdFromSpiffeId(pCtx, workloadTargetSpiffeID)
 	if err != nil {
 		return problemResponse(margoStdSbiAPI.NewInternalError(
 			err.Error(),
@@ -347,7 +347,7 @@ func (self *DeviceAgentVendor) getDesiredManifest(request v1alpha2.COARequest) v
 	deviceVendorLogger.DebugfCtx(pCtx, "If-None-Match digest: %s", digest)
 
 	// workloadTargetSpiffeID is the SPIFFE ID of the workload making the request.
-	workloadTargetID, err := self.retrieveTargetIdFromSpiffeId(pCtx, workloadTargetSpiffeID)
+	workloadTargetID, err := self.extractWorkloadTargetIdFromSpiffeId(pCtx, workloadTargetSpiffeID)
 	if err != nil {
 		return problemResponse(margoStdSbiAPI.NewInternalError(
 			err.Error(),
@@ -466,7 +466,7 @@ func (self *DeviceAgentVendor) downloadBundle(request v1alpha2.COARequest) v1alp
 	}
 
 	// workloadTargetSpiffeID is the SPIFFE ID of the workloadTarget making the request.
-	workloadTargetID, err := self.retrieveTargetIdFromSpiffeId(pCtx, workloadTargetSpiffeID)
+	workloadTargetID, err := self.extractWorkloadTargetIdFromSpiffeId(pCtx, workloadTargetSpiffeID)
 	if err != nil {
 		return problemResponse(margoStdSbiAPI.NewInternalError(
 			err.Error(),
@@ -772,7 +772,7 @@ func ExtractPeerSpiffeID(request v1alpha2.COARequest) (string, error) {
 // Retrieves a target ID mapped to a SPIFFE ID.
 // Temporary implementation: assumes a 1:1 SPIFFE-to-target mapping.
 // This is not sufficient for full gateway/sub-device compliance.
-func (self *DeviceAgentVendor) retrieveTargetIdFromSpiffeId(ctx context.Context, workloadTargetSpiffeID string) (string, error) {
+func (self *DeviceAgentVendor) extractWorkloadTargetIdFromSpiffeId(ctx context.Context, workloadTargetSpiffeID string) (string, error) {
 	// workloadTargetSpiffeID is the SPIFFE ID of the workloadTarget making the request.
 	workloadTargetIdentity, err := self.DeviceManager.Database.GetWorkloadTargetIdentity(ctx, workloadTargetSpiffeID)
 	if err != nil {

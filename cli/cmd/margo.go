@@ -615,10 +615,6 @@ func displayDevicesTable(resp nbi.DeviceListResp, eligibilityMarker bool) {
 //   - "margo.org/deployment/helm"    → "helm"
 //   - "margo.org/deployment/compose" → "compose"
 func extractDeploymentTypesFromProfile(profile nbi.DeviceProfile) string {
-	const (
-		deploymentKeyHelm    = "margo.org/deployment/helm"
-		deploymentKeyCompose = "margo.org/deployment/compose"
-	)
 
 	var types []string
 	seen := make(map[string]struct{})
