@@ -548,6 +548,34 @@ func (db *MargoDatabase) GetDeploymentsByDevice(ctx context.Context, deviceId st
 	return deviceDeployments, nil
 }
 
+// isDeploymentActive reports whether a deployment row still holds device capacity.
+// Rows are deleted only after the device confirms REMOVED; until then (including
+// REMOVING and FAILED states), the workload may still occupy isolated cores and L3 cache.
+func isDeploymentActive(row DeploymentDatabaseRow) bool {
+	if row.DeploymentRequest.Status == nil || row.DeploymentRequest.Status.State == nil {
+		return true
+	}
+	return *row.DeploymentRequest.Status.State != margoNonStdAPI.ApplicationDeploymentStatusStateREMOVED
+}
+
+// GetActiveDeploymentsByDevice returns all deployments on a device that still hold capacity.
+func (db *MargoDatabase) GetActiveDeploymentsByDevice(ctx context.Context, deviceId string) ([]DeploymentDatabaseRow, error) {
+	deviceDeployments, err := db.GetDeploymentsByDevice(ctx, deviceId)
+	if err != nil {
+		return nil, err
+	}
+
+	var activeDeployments []DeploymentDatabaseRow
+	for _, dep := range deviceDeployments {
+		if isDeploymentActive(dep) {
+			activeDeployments = append(activeDeployments, dep)
+		}
+	}
+
+	db.MgrContext.Logger.DebugfCtx(ctx, "GetActiveDeploymentsByDevice: Found %d active deployments for device '%s'", len(activeDeployments), deviceId)
+	return activeDeployments, nil
+}
+
 func (db *MargoDatabase) GetDeploymentsByPackage(ctx context.Context, packageId string) ([]DeploymentDatabaseRow, error) {
 	// Get all deployments first
 	allDeployments, err := db.ListDeployments(ctx)

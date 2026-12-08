@@ -6,6 +6,7 @@ import (
 	"fmt"
 	"time"
 
+	"github.com/eclipse-symphony/symphony/api/pkg/apis/v1alpha1/managers/margo/resourcematcher"
 	"github.com/eclipse-symphony/symphony/api/pkg/apis/v1alpha1/validation"
 	"github.com/eclipse-symphony/symphony/coa/pkg/apis/v1alpha2"
 	"github.com/eclipse-symphony/symphony/coa/pkg/apis/v1alpha2/contexts"
@@ -14,6 +15,7 @@ import (
 	"github.com/eclipse-symphony/symphony/coa/pkg/logger"
 	margoNonStdAPI "github.com/margo/sandbox/non-standard/generatedCode/wfm/nbi"
 	margoUtils "github.com/margo/sandbox/non-standard/pkg/utils"
+	constraintsCommon "github.com/margo/sandbox/shared-lib/constraints/common"
 	"github.com/margo/sandbox/standard/generatedCode/wfm/sbi"
 )
 
@@ -23,12 +25,13 @@ var (
 
 type DeploymentManager struct {
 	managers.Manager
-	needValidate   bool
-	margoValidator validation.MargoValidator
-	database       *MargoDatabase
-	stateMachine   *DeploymentStateMachine
-	tranformer     *MargoTransformer
-	bundleManager  *DeploymentBundleManager
+	needValidate    bool
+	margoValidator  validation.MargoValidator
+	database        *MargoDatabase
+	stateMachine    *DeploymentStateMachine
+	tranformer      *MargoTransformer
+	bundleManager   *DeploymentBundleManager
+	resourceMatcher *resourcematcher.ResourceMatcher
 }
 
 func (s *DeploymentManager) Init(context *contexts.VendorContext, config managers.ManagerConfig, providers map[string]providers.IProvider) error {
@@ -45,6 +48,7 @@ func (s *DeploymentManager) Init(context *contexts.VendorContext, config manager
 	s.database = NewMargoDatabase(s.Context, deploymentManagerPublisherGroup, stateprovider)
 	s.stateMachine = NewDeploymentStateMachine(s.database, deploymentLogger)
 	s.tranformer = NewMargoTransformer()
+	s.resourceMatcher = resourcematcher.NewResourceMatcher()
 
 	// ADDED: Initialize bundle manager properly
 	s.bundleManager = &DeploymentBundleManager{
@@ -150,6 +154,24 @@ func (s *DeploymentManager) deleteObjectFromCache(topic string, event v1alpha2.E
 	return nil
 }
 
+func (s *DeploymentManager) getReservedCapacityOfDevice(ctx context.Context, deviceId string) (constraintsCommon.AllocatedCapacity, error) {
+	activeDeployments, err := s.database.GetActiveDeploymentsByDevice(ctx, deviceId)
+	if err != nil {
+		return constraintsCommon.AllocatedCapacity{}, err
+	}
+
+	var activeRequests resourcematcher.Request
+	for _, dep := range activeDeployments {
+		depID := stringPtrToString(dep.DeploymentRequest.Id)
+		req, err := s.resourceMatcher.ParseRequest(&dep.DeploymentRequest.Spec.DeploymentProfile)
+		if err != nil {
+			return constraintsCommon.AllocatedCapacity{}, fmt.Errorf("failed to compute resource allocation for deployment %q: %w", depID, err)
+		}
+		s.resourceMatcher.Merge(&activeRequests, req)
+	}
+	return s.resourceMatcher.AllocatedCapacity(activeRequests), nil
+}
+
 // CreateDeployment handles the deployment of an application deployment.
 func (s *DeploymentManager) CreateDeployment(ctx context.Context, req margoNonStdAPI.ApplicationDeploymentManifestRequest, appPkg ApplicationPackage) (*margoNonStdAPI.ApplicationDeploymentManifestResp, error) {
 	deploymentLogger.InfofCtx(ctx, "CreateDeployment: Starting deployment process for '%s'", req.Metadata.Name)
@@ -166,38 +188,62 @@ func (s *DeploymentManager) CreateDeployment(ctx context.Context, req margoNonSt
 		return nil, fmt.Errorf("failed to process deployment profiles: %w", err)
 	}
 
-	s.logProfileCPURequirements(ctx, appPkg, deployment.Spec.DeploymentProfile.Type)
-	s.logProfileCacheRequirements(ctx, appPkg, deployment.Spec.DeploymentProfile.Type)
-	s.logProfileMemoryRequirements(ctx, appPkg, deployment.Spec.DeploymentProfile.Type)
-	s.logProfileWorkloadRequirements(ctx, appPkg, deployment.Spec.DeploymentProfile.Type)
+	if req.Spec.DeviceRef == nil || req.Spec.DeviceRef.Id == nil || *req.Spec.DeviceRef.Id == "" {
+		return nil, fmt.Errorf("deployment request must specify a deviceRef.id")
+	}
 
-	// Store in database (single call)
+	deviceId := *req.Spec.DeviceRef.Id
+
+	// NOTE (known TOCTOU concurrency limitation):
+	// Even though storeDeployment builds DesiredState first and persists the full row in a single
+	// UpsertDeployment call, that only limits the blast radius (eliminating the half-written row
+	// window and orphan rows on partial failure). It does NOT solve the check-then-act (TOCTOU)
+	// capacity admission race: two concurrent CreateDeployment calls targeting the same device
+	// can still read the same active allocations snapshot, both pass capacity validation, and both
+	// persist, over-committing isolated CPU cores or exclusive L3 cache.
+	// Proper serialization (per-device locking or state-store CAS) must be addressed in a follow-up.
+	deviceRow, err := s.database.GetDevice(ctx, deviceId)
+	if err != nil {
+		return nil, fmt.Errorf("resource matching: failed to load device %q: %w", deviceId, err)
+	}
+
+	requestedCapacity, err := s.resourceMatcher.ParseRequest(&deployment.Spec.DeploymentProfile)
+	if err != nil {
+		return nil, fmt.Errorf("resource matching failed for device %s: %w", deviceId, err)
+	}
+
+	if !s.resourceMatcher.AreRequirementsEmpty(requestedCapacity) {
+		reservedCapacity, err := s.getReservedCapacityOfDevice(ctx, deviceId)
+		if err != nil {
+			return nil, fmt.Errorf("resource matching: failed to list active deployments for device %q: %w", deviceId, err)
+		}
+
+		if err := s.resourceMatcher.CheckCapacity(deviceRow.Capabilities, requestedCapacity, reservedCapacity); err != nil {
+			return nil, fmt.Errorf("resource matching failed for device %s: %w", deviceId, err)
+		}
+	}
+
+	// Persist deployment request and desired state in a single upsert.
 	if err := s.storeDeployment(ctx, *deployment, *deployment.Id, *appPkg.Description.Id, appPkg.Description.Metadata.Version); err != nil {
-		return nil, fmt.Errorf("failed to store deployment: %w", err)
+		return nil, fmt.Errorf("failed to store deployment after device matching for device %s: %w", deviceId, err)
 	}
 
-	// Trigger bundle generation when deployment assigned to device
-	if req.Spec.DeviceRef != nil && req.Spec.DeviceRef.Id != nil {
-		deviceId := *req.Spec.DeviceRef.Id
-		deploymentLogger.InfofCtx(ctx, "CreateDeployment: Triggering bundle generation for device %s", deviceId)
+	// Trigger bundle generation for the target device (deviceId is guaranteed non-empty above).
+	deploymentLogger.InfofCtx(ctx, "CreateDeployment: Triggering bundle generation for device %s", deviceId)
+	go func() {
+		// Add delay to ensure database consistency
+		time.Sleep(500 * time.Millisecond)
 
-		go func() {
-			// Add delay to ensure database consistency
-			time.Sleep(500 * time.Millisecond)
-
-			if s.bundleManager != nil {
-				if err := s.bundleManager.rebuildTheBundleForDevice(context.Background(), deviceId); err != nil {
-					deploymentLogger.ErrorfCtx(context.Background(), "Failed to rebuild bundle for device %s: %v", deviceId, err)
-				} else {
-					deploymentLogger.InfofCtx(context.Background(), "Successfully rebuilt bundle for device %s", deviceId)
-				}
+		if s.bundleManager != nil {
+			if err := s.bundleManager.rebuildTheBundleForDevice(context.Background(), deviceId); err != nil {
+				deploymentLogger.ErrorfCtx(context.Background(), "Failed to rebuild bundle for device %s: %v", deviceId, err)
 			} else {
-				deploymentLogger.ErrorfCtx(context.Background(), "Bundle manager is nil for device %s", deviceId)
+				deploymentLogger.InfofCtx(context.Background(), "Successfully rebuilt bundle for device %s", deviceId)
 			}
-		}()
-	} else {
-		deploymentLogger.WarnfCtx(ctx, "CreateDeployment: No device reference found in deployment request")
-	}
+		} else {
+			deploymentLogger.ErrorfCtx(context.Background(), "Bundle manager is nil for device %s", deviceId)
+		}
+	}()
 
 	deploymentLogger.InfofCtx(ctx, "CreateDeployment: Successfully created deployment '%s'", *deployment.Id)
 	return deployment, nil
@@ -236,9 +282,15 @@ func (s *DeploymentManager) buildInitialDeployment(req margoNonStdAPI.Applicatio
 func (s *DeploymentManager) storeDeployment(ctx context.Context, deployment margoNonStdAPI.ApplicationDeploymentManifestResp, deploymentId, appId, appVersion string) error {
 	now := time.Now().UTC()
 
-	// Store deployment record
+	desiredState, err := s.buildDesiredState(deployment, appId, appVersion)
+	if err != nil {
+		return fmt.Errorf("failed to build desired state: %w", err)
+	}
+
+	// Store deployment record and desired state atomically in a single upsert.
 	dbRow := DeploymentDatabaseRow{
 		DeploymentRequest: deployment,
+		DesiredState:      desiredState,
 		LastStatusUpdate:  now,
 	}
 
@@ -248,8 +300,7 @@ func (s *DeploymentManager) storeDeployment(ctx context.Context, deployment marg
 
 	deploymentLogger.InfofCtx(ctx, "STORED DEPLOYMENT: deploymentId=%s", deploymentId)
 
-	// Store desired state
-	return s.storeDesiredState(ctx, deployment, deploymentId, appId, appVersion)
+	return nil
 }
 
 // Simplified CRUD operations
@@ -327,21 +378,6 @@ func (s *DeploymentManager) onAppPkgUpdate(topic string, event v1alpha2.Event) e
 	return nil
 }
 
-// storeDesiredState handles the desired state storage with clean conversion
-func (s *DeploymentManager) storeDesiredState(ctx context.Context, deployment margoNonStdAPI.ApplicationDeploymentManifestResp, deploymentId, appId, appVersion string) error {
-	// Convert to desired state directly without JSON marshaling
-	desiredState, err := s.buildDesiredState(deployment, appId, appVersion)
-	if err != nil {
-		return fmt.Errorf("failed to build desired state: %w", err)
-	}
-
-	if err := s.database.UpsertDeploymentDesiredState(ctx, deploymentId, desiredState, true); err != nil {
-		return fmt.Errorf("failed to store desired state: %w", err)
-	}
-
-	return nil
-}
-
 // buildDesiredState creates the desired state structure cleanly
 func (s *DeploymentManager) buildDesiredState(deployment margoNonStdAPI.ApplicationDeploymentManifestResp, appId, appVersion string) (AppDeploymentState, error) {
 	namespace := ""
@@ -394,243 +430,6 @@ func (s *DeploymentManager) buildDesiredState(deployment margoNonStdAPI.Applicat
 	}
 
 	return desiredState, nil
-}
-
-// TODO: method to help log/debug rt data model changes. it can be removed after PR is approved
-func (s *DeploymentManager) logProfileCPURequirements(ctx context.Context, appPkg ApplicationPackage, profileType margoNonStdAPI.DeploymentExecutionProfileType) {
-	if appPkg.Description == nil {
-		return
-	}
-
-	for _, profile := range appPkg.Description.DeploymentProfiles {
-		if profile.Type != margoNonStdAPI.AppDeploymentProfileType(profileType) {
-			continue
-		}
-		for componentIndex, component := range profile.Components {
-			appComponent, err := component.AsApplicationDeploymentProfileComponent()
-			if err != nil {
-				deploymentLogger.WarnfCtx(ctx, "CreateDeployment CPU scaffolding: failed to decode component at index %d: %v", componentIndex, err)
-				continue
-			}
-
-			if appComponent.DeviceConstraints == nil || appComponent.DeviceConstraints.CapacityRequirements == nil || appComponent.DeviceConstraints.CapacityRequirements.Cpu == nil {
-				continue
-			}
-
-			for cpuIndex, cpu := range *appComponent.DeviceConstraints.CapacityRequirements.Cpu {
-				deploymentLogger.InfofCtx(ctx,
-					"CreateDeployment CPU scaffolding (component): profileType=%s componentIndex=%d component=%s cpuIndex=%d cores=%v class=%s type=%s",
-					profileType,
-					componentIndex,
-					appComponent.Name,
-					cpuIndex,
-					cpu.Cores,
-					cpuClassPtrToString(cpu.Class),
-					cpuTypePtrToString(cpu.Type),
-				)
-			}
-		}
-		return
-	}
-}
-
-// TODO: method to help log/debug rt data model changes. it can be removed after PR is approved
-func (s *DeploymentManager) logProfileCacheRequirements(ctx context.Context, appPkg ApplicationPackage, profileType margoNonStdAPI.DeploymentExecutionProfileType) {
-	if appPkg.Description == nil {
-		return
-	}
-
-	for _, profile := range appPkg.Description.DeploymentProfiles {
-		if profile.Type != margoNonStdAPI.AppDeploymentProfileType(profileType) {
-			continue
-		}
-		for componentIndex, component := range profile.Components {
-			appComponent, err := component.AsApplicationDeploymentProfileComponent()
-			if err != nil {
-				deploymentLogger.WarnfCtx(ctx, "CreateDeployment cache scaffolding: failed to decode component at index %d: %v", componentIndex, err)
-				continue
-			}
-
-			if appComponent.DeviceConstraints == nil || appComponent.DeviceConstraints.CapacityRequirements == nil || appComponent.DeviceConstraints.CapacityRequirements.Cache == nil {
-				continue
-			}
-
-			for cacheIndex, cache := range *appComponent.DeviceConstraints.CapacityRequirements.Cache {
-				deploymentLogger.InfofCtx(ctx,
-					"CreateDeployment cache scaffolding (component): profileType=%s componentIndex=%d component=%s cacheIndex=%d level=%s allocation=%s size=%s",
-					profileType,
-					componentIndex,
-					appComponent.Name,
-					cacheIndex,
-					cache.Level,
-					cache.Allocation,
-					cache.Size,
-				)
-			}
-		}
-		return
-	}
-}
-
-// TODO: method to help log/debug rt data model changes. it can be removed after PR is approved
-func (s *DeploymentManager) logProfileMemoryRequirements(ctx context.Context, appPkg ApplicationPackage, profileType margoNonStdAPI.DeploymentExecutionProfileType) {
-	if appPkg.Description == nil {
-		return
-	}
-
-	for _, profile := range appPkg.Description.DeploymentProfiles {
-		if profile.Type != margoNonStdAPI.AppDeploymentProfileType(profileType) {
-			continue
-		}
-
-		for componentIndex, component := range profile.Components {
-			appComponent, err := component.AsApplicationDeploymentProfileComponent()
-			if err != nil {
-				deploymentLogger.WarnfCtx(ctx, "CreateDeployment memory scaffolding: failed to decode component at index %d: %v", componentIndex, err)
-				continue
-			}
-
-			if appComponent.DeviceConstraints == nil || appComponent.DeviceConstraints.CapacityRequirements == nil || appComponent.DeviceConstraints.CapacityRequirements.Memory == nil {
-				continue
-			}
-
-			memoryJSON, err := json.Marshal(appComponent.DeviceConstraints.CapacityRequirements.Memory)
-			if err != nil {
-				deploymentLogger.WarnfCtx(ctx,
-					"CreateDeployment memory scaffolding: failed to marshal capacityRequirements.memory for profileType=%s componentIndex=%d: %v",
-					profileType,
-					componentIndex,
-					err,
-				)
-				continue
-			}
-
-			deploymentLogger.InfofCtx(ctx,
-				"CreateDeployment memory scaffolding (component): profileType=%s componentIndex=%d component=%s memory=%s",
-				profileType,
-				componentIndex,
-				appComponent.Name,
-				string(memoryJSON),
-			)
-		}
-		return
-	}
-}
-
-// TODO: method to help log/debug rt data model changes. it can be removed after PR is approved
-func (s *DeploymentManager) logProfileWorkloadRequirements(ctx context.Context, appPkg ApplicationPackage, profileType margoNonStdAPI.DeploymentExecutionProfileType) {
-	if appPkg.Description == nil {
-		return
-	}
-
-	for _, profile := range appPkg.Description.DeploymentProfiles {
-		if profile.Type != margoNonStdAPI.AppDeploymentProfileType(profileType) {
-			continue
-		}
-
-		for compIdx, component := range profile.Components {
-			appComponent, err := component.AsApplicationDeploymentProfileComponent()
-			if err != nil {
-				deploymentLogger.WarnfCtx(ctx,
-					"CreateDeployment workload scaffolding: failed to decode component at index=%d for profileType=%s expectedProfileType=%s",
-					compIdx, profileType, profile.Type,
-				)
-				continue
-			}
-
-			switch profile.Type {
-			case margoNonStdAPI.AppDeploymentProfileTypeCompose:
-				deploymentLogger.InfofCtx(ctx,
-					"[COMPOSE]CreateDeployment workload scaffolding: profileType=%s component=%s",
-					profileType, appComponent.Name,
-				)
-				s.logComponentWorkload(ctx, profileType, "compose", compIdx, appComponent.Name, appComponent.Workload)
-			case margoNonStdAPI.AppDeploymentProfileTypeHelm:
-				deploymentLogger.InfofCtx(ctx,
-					"[HELM]CreateDeployment workload scaffolding: profileType=%s component=%s",
-					profileType, appComponent.Name,
-				)
-				s.logComponentWorkload(ctx, profileType, "helm", compIdx, appComponent.Name, appComponent.Workload)
-			default:
-				s.logComponentWorkload(ctx, profileType, string(profileType), compIdx, appComponent.Name, appComponent.Workload)
-			}
-		}
-		return
-	}
-}
-
-// TODO: method to help log/debug rt data model changes. it can be removed after PR is approved
-func (s *DeploymentManager) logComponentWorkload(
-	ctx context.Context,
-	profileType margoNonStdAPI.DeploymentExecutionProfileType,
-	componentKind string,
-	componentIndex int,
-	componentName string,
-	workload *margoNonStdAPI.Workload,
-) {
-	if workload == nil {
-		deploymentLogger.InfofCtx(ctx,
-			"CreateDeployment workload scaffolding (component): profileType=%s kind=%s componentIndex=%d componentName=%s hasWorkload=false",
-			profileType, componentKind, componentIndex, componentName,
-		)
-		return
-	}
-
-	scheduling := ""
-	if workload.Scheduling != nil {
-		scheduling = string(*workload.Scheduling)
-	}
-	priority := ""
-	if workload.Priority != nil {
-		priority = fmt.Sprintf("%d", *workload.Priority)
-	}
-	nice := ""
-	if workload.Nice != nil {
-		nice = fmt.Sprintf("%d", *workload.Nice)
-	}
-
-	deploymentLogger.InfofCtx(ctx,
-		"CreateDeployment workload scaffolding (component): profileType=%s kind=%s componentIndex=%d componentName=%s scheduling=%s priority=%s nice=%s",
-		profileType, componentKind, componentIndex, componentName, scheduling, priority, nice,
-	)
-
-	if workload.Deadline != nil {
-		deadline, period, runtime := "", "", ""
-		if workload.Deadline.Deadline != nil {
-			deadline = fmt.Sprintf("%d", *workload.Deadline.Deadline)
-		}
-		if workload.Deadline.Period != nil {
-			period = fmt.Sprintf("%d", *workload.Deadline.Period)
-		}
-		if workload.Deadline.Runtime != nil {
-			runtime = fmt.Sprintf("%d", *workload.Deadline.Runtime)
-		}
-		deploymentLogger.InfofCtx(ctx,
-			"CreateDeployment workload scaffolding (component deadline): profileType=%s kind=%s componentIndex=%d componentName=%s deadline=%s period=%s runtime=%s",
-			profileType, componentKind, componentIndex, componentName, deadline, period, runtime,
-		)
-	}
-}
-
-func float32PtrToString(value *float32) string {
-	if value == nil {
-		return ""
-	}
-	return fmt.Sprintf("%v", *value)
-}
-
-func cpuClassPtrToString(value *margoNonStdAPI.DeploymentCpuRequirementClass) string {
-	if value == nil {
-		return ""
-	}
-	return string(*value)
-}
-
-func cpuTypePtrToString(value *margoNonStdAPI.DeploymentCpuRequirementType) string {
-	if value == nil {
-		return ""
-	}
-	return string(*value)
 }
 
 func stringPtrToString(value *string) string {
