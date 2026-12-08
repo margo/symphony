@@ -709,15 +709,15 @@ func displayDeploymentsTable(resp nbi.ApplicationDeploymentListResp) {
 
 	// Set headers
 	t.AppendHeader(table.Row{
-		"Deployment ID", "Name", "Pkg", "Device", "Op", "RunningState", "Updated",
+		"Deployment ID", "Name", "Pkg", "Workload Target Id", "Op", "RunningState", "Updated",
 	})
 
 	// Add data rows
 	for _, dep := range resp.Items {
 		// Add nil checks to prevent panic
-		var deviceId string
+		var WorkloadTargetId string
 		if dep.Spec.DeviceRef != nil && dep.Spec.DeviceRef.Id != nil {
-			deviceId = *dep.Spec.DeviceRef.Id
+			WorkloadTargetId = *dep.Spec.DeviceRef.Id
 		}
 
 		var deploymentId string
@@ -745,7 +745,7 @@ func displayDeploymentsTable(resp nbi.ApplicationDeploymentListResp) {
 			truncateString(deploymentId, 48),
 			truncateString(dep.Metadata.Name, 10),
 			truncateString(dep.Spec.AppPackageRef.Id, 10),
-			deviceId,
+			WorkloadTargetId,
 			operation,
 			state,
 			formatTime(lastUpdate),
@@ -765,7 +765,7 @@ func displayDeploymentsTable(resp nbi.ApplicationDeploymentListResp) {
 		{Number: 1, WidthMax: 48}, // DeploymentID
 		{Number: 2, WidthMax: 25}, // Name
 		{Number: 3, WidthMax: 35}, // Pkg
-		{Number: 4, WidthMax: 35}, // Device
+		{Number: 4, WidthMax: 35}, // WorkloadTargetId
 		{Number: 5, WidthMax: 12}, // Op
 		{Number: 6, WidthMax: 12}, // RunningState
 		{Number: 7, WidthMax: 16}, // Updated
