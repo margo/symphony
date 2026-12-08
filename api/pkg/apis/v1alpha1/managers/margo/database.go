@@ -104,15 +104,15 @@ type WorkloadTargetDatabaseRow struct {
 }
 
 type DeploymentBundleRow struct {
-	DeviceClientId string                               `json:"deviceClientId"`
-	Manifest       margoStdAPI.UnsignedAppStateManifest `json:"manifest"`
-	ArchivePath    string                               `json:"archivePath"`
-	UpdatedAt      time.Time                            `json:"updatedAt"`
+	WorkloadTargetID string                               `json:"workloadTargetId"`
+	Manifest         margoStdAPI.UnsignedAppStateManifest `json:"manifest"`
+	ArchivePath      string                               `json:"archivePath"`
+	UpdatedAt        time.Time                            `json:"updatedAt"`
 }
 
 // DeviceIdentityRow represents the mapping of a SPIFFE ID to gateway-compliant target IDs.
 // e.g. "spiffe://trustdomain/margo/wfm/wfmid/client/wfmclient" --> []string{"gateway1", "gateway1/device1"}
-type DeviceIdentityRow struct {
+type WorkloadTargetIdentityRow struct {
 	SpiffeId  string   `json:"spiffeId"`
 	TargetIds []string `json:"targetIds"`
 }
@@ -135,7 +135,7 @@ type DeploymentDatabase interface {
 	UpdateDeploymentOperation(ctx context.Context, deploymentId string, operation margoNonStdAPI.ApplicationDeploymentOperation, publishEvent bool) error
 	UpsertDeploymentDesiredState(ctx context.Context, deploymentId string, desired AppDeploymentState, publishEvent bool) error
 	UpsertDeploymentCurrentState(ctx context.Context, deploymentId string, current AppDeploymentState, publishEvent bool) error
-	GetDeploymentsByDevice(ctx context.Context, deviceId string) ([]DeploymentDatabaseRow, error)
+	GetDeploymentsByWorkloadTarget(ctx context.Context, workloadTargetID string) ([]DeploymentDatabaseRow, error)
 	GetDeploymentsByPackage(ctx context.Context, packageId string) ([]DeploymentDatabaseRow, error)
 }
 
@@ -151,20 +151,20 @@ type WorkloadTargetDatabase interface {
 
 type DeploymentBundleDatabase interface {
 	UpsertDeploymentBundle(ctx context.Context, bundleRow DeploymentBundleRow, publishEvent bool) error
-	GetDeploymentBundle(ctx context.Context, targetId string) (*DeploymentBundleRow, error)
-	DeleteDeploymentBundle(ctx context.Context, deviceClientId string, publishEvent bool) error
+	GetDeploymentBundle(ctx context.Context, workloadtargetID string) (*DeploymentBundleRow, error)
+	DeleteDeploymentBundle(ctx context.Context, workloadtargetID string, publishEvent bool) error
 	DebugListAllBundles(ctx context.Context)
 }
 
-type DeviceIdentityDatabase interface {
-	UpsertDeviceIdentity(ctx context.Context, targetSpiffeId string, workloadTargetId string) error
-	GetDeviceIdentity(ctx context.Context, spiffeId string) (*DeviceIdentityRow, error)
-	ListDeviceIdentities(ctx context.Context) ([]DeviceIdentityRow, error)
+type WorkloadTargetIdentityDatabase interface {
+	UpsertWorkloadTargetIdentity(ctx context.Context, targetSpiffeId string, workloadTargetId string) error
+	GetWorkloadTargetIdentity(ctx context.Context, spiffeId string) (*WorkloadTargetIdentityRow, error)
+	ListWorkloadTargetIdentities(ctx context.Context) ([]WorkloadTargetIdentityRow, error)
 }
 
 // MargoDatabase provides a centralized database interface for all Margo entities.
 // It abstracts the underlying state provider and provides type-safe operations
-// for application packages, deployments, and devices.
+// for application packages, deployments, and workloadTargets.
 type MargoDatabase struct {
 	// StateProvider is the underlying storage
 	StateProvider states.IStateProvider
@@ -562,34 +562,34 @@ func (db *MargoDatabase) UpsertDeploymentCurrentState(ctx context.Context, deplo
 	return nil
 }
 
-func (db *MargoDatabase) GetDeploymentsByDevice(ctx context.Context, deviceId string) ([]DeploymentDatabaseRow, error) {
+func (db *MargoDatabase) GetDeploymentsByWorkloadTarget(ctx context.Context, workloadTargetID string) ([]DeploymentDatabaseRow, error) {
 	// Get all deployments first
 	allDeployments, err := db.ListDeployments(ctx)
 	if err != nil {
-		db.MgrContext.Logger.ErrorfCtx(ctx, "GetDeploymentsByDevice: Failed to list deployments for device filtering: %v", err)
-		return nil, fmt.Errorf("failed to list deployments for device '%s': %w", deviceId, err)
+		db.MgrContext.Logger.ErrorfCtx(ctx, "GetDeploymentsByWorkloadTarget: Failed to list deployments for workloadTarget filtering: %v", err)
+		return nil, fmt.Errorf("failed to list deployments for device '%s': %w", workloadTargetID, err)
 	}
 
-	db.MgrContext.Logger.InfofCtx(ctx, "GetDeploymentsByDevice: Checking %d total deployments for device '%s'", len(allDeployments), deviceId)
+	db.MgrContext.Logger.InfofCtx(ctx, "GetDeploymentsByWorkloadTarget: Checking %d total deployments for workloadTarget: '%s'", len(allDeployments), workloadTargetID)
 
 	var deviceDeployments []DeploymentDatabaseRow
 	for _, deployment := range allDeployments {
 		if deployment.DeploymentRequest.Spec.DeviceRef != nil && deployment.DeploymentRequest.Spec.DeviceRef.Id != nil {
-			db.MgrContext.Logger.InfofCtx(ctx, "GetDeploymentsByDevice: Found deployment %s assigned to device %s",
+			db.MgrContext.Logger.InfofCtx(ctx, "GetDeploymentsByWorkloadTarget: Found deployment %s assigned to workloadTarget %s",
 				*deployment.DeploymentRequest.Id, *deployment.DeploymentRequest.Spec.DeviceRef.Id)
 
-			if *deployment.DeploymentRequest.Spec.DeviceRef.Id == deviceId {
+			if *deployment.DeploymentRequest.Spec.DeviceRef.Id == workloadTargetID {
 				deviceDeployments = append(deviceDeployments, deployment)
-				db.MgrContext.Logger.InfofCtx(ctx, "GetDeploymentsByDevice: MATCH - Adding deployment %s to device %s",
-					*deployment.DeploymentRequest.Id, deviceId)
+				db.MgrContext.Logger.InfofCtx(ctx, "GetDeploymentsByWorkloadTarget: MATCH - Adding deployment %s to workloadTarget %s",
+					*deployment.DeploymentRequest.Id, workloadTargetID)
 			}
 		} else {
-			db.MgrContext.Logger.WarnfCtx(ctx, "GetDeploymentsByDevice: Deployment %s has no device reference",
+			db.MgrContext.Logger.WarnfCtx(ctx, "GetDeploymentsByWorkloadTarget: Deployment %s has no workloadTarget reference",
 				*deployment.DeploymentRequest.Id)
 		}
 	}
 
-	db.MgrContext.Logger.InfofCtx(ctx, "GetDeploymentsByDevice: Found %d deployments for device '%s'", len(deviceDeployments), deviceId)
+	db.MgrContext.Logger.InfofCtx(ctx, "GetDeploymentsByWorkloadTarget: Found %d deployments for workloadTarget '%s'", len(deviceDeployments), workloadTargetID)
 	return deviceDeployments, nil
 }
 
@@ -811,32 +811,32 @@ func (db *MargoDatabase) UpdateWorkloadTargetLastSync(ctx context.Context, workl
 }
 
 func (db *MargoDatabase) UpsertDeploymentBundle(ctx context.Context, bundleRow DeploymentBundleRow, publishEvent bool) error {
-	deviceClientId := bundleRow.DeviceClientId
+	workloadTargetId := bundleRow.WorkloadTargetID
 	bundleRow.UpdatedAt = time.Now().UTC()
 
 	// Validate input
-	if deviceClientId == "" {
-		return fmt.Errorf("device client ID cannot be empty")
+	if workloadTargetId == "" {
+		return fmt.Errorf("workloadTargetID cannot be empty")
 	}
 
 	manifestVersionInt := uint64(bundleRow.Manifest.ManifestVersion)
 	db.MgrContext.Logger.InfofCtx(ctx,
-		"UpsertDeploymentBundle: Storing bundle for device %s with version %d, deployments: %d",
-		deviceClientId, manifestVersionInt, len(bundleRow.Manifest.Deployments))
+		"UpsertDeploymentBundle: Storing bundle for workloadTarget %s with version %d, deployments: %d",
+		workloadTargetId, manifestVersionInt, len(bundleRow.Manifest.Deployments))
 
 	if manifestVersionInt == 0 {
 		return fmt.Errorf("invalid manifest version: %v", bundleRow.Manifest.ManifestVersion)
 	}
 
 	// Force delete with verification
-	db.MgrContext.Logger.InfofCtx(ctx, "UpsertDeploymentBundle: Force deleting old bundle for device %s", deviceClientId)
+	db.MgrContext.Logger.InfofCtx(ctx, "UpsertDeploymentBundle: Force deleting old bundle for workloadTarget %s", workloadTargetId)
 
 	// Try to delete up to 3 times
 	deleteSuccess := false
 	for attempt := 1; attempt <= 3; attempt++ {
 		deleteErr := db.StateProvider.Delete(ctx, states.DeleteRequest{
 			Metadata: db.bundleMetadata,
-			ID:       deviceClientId,
+			ID:       workloadTargetId,
 		})
 
 		if deleteErr != nil {
@@ -864,10 +864,10 @@ func (db *MargoDatabase) UpsertDeploymentBundle(ctx context.Context, bundleRow D
 	time.Sleep(500 * time.Millisecond)
 
 	// : Check that old entry is actually gone
-	db.MgrContext.Logger.InfofCtx(ctx, "UpsertDeploymentBundle: Verifying old bundle is deleted for device %s", deviceClientId)
+	db.MgrContext.Logger.InfofCtx(ctx, "UpsertDeploymentBundle: Verifying old bundle is deleted for workloadTarget %s", workloadTargetId)
 	_, verifyErr := db.StateProvider.Get(ctx, states.GetRequest{
 		Metadata: db.bundleMetadata,
-		ID:       deviceClientId,
+		ID:       workloadTargetId,
 	})
 
 	if verifyErr == nil { // Entry still exists if no error
@@ -876,7 +876,7 @@ func (db *MargoDatabase) UpsertDeploymentBundle(ctx context.Context, bundleRow D
 		// Force delete again
 		db.StateProvider.Delete(ctx, states.DeleteRequest{
 			Metadata: db.bundleMetadata,
-			ID:       deviceClientId,
+			ID:       workloadTargetId,
 		})
 
 		time.Sleep(500 * time.Millisecond)
@@ -885,26 +885,26 @@ func (db *MargoDatabase) UpsertDeploymentBundle(ctx context.Context, bundleRow D
 	}
 
 	// Now insert the new bundle
-	db.MgrContext.Logger.InfofCtx(ctx, "UpsertDeploymentBundle: Inserting new bundle for device %s", deviceClientId)
+	db.MgrContext.Logger.InfofCtx(ctx, "UpsertDeploymentBundle: Inserting new bundle for workloadTarget %s", workloadTargetId)
 
 	_, err := db.StateProvider.Upsert(ctx, states.UpsertRequest{
 		Options:  states.UpsertOption{},
 		Metadata: db.bundleMetadata,
 		Value: states.StateEntry{
-			ID:   bundleRow.DeviceClientId,
+			ID:   bundleRow.WorkloadTargetID,
 			Body: bundleRow,
 		},
 	})
 	if err != nil {
 		db.MgrContext.Logger.ErrorfCtx(ctx,
 			"UpsertDeploymentBundle: Failed to store bundle: %v", err)
-		return fmt.Errorf("failed to upsert deployment bundle '%s': %w", deviceClientId, err)
+		return fmt.Errorf("failed to upsert deployment bundle '%s': %w", workloadTargetId, err)
 	}
 
 	//  Verify the bundle was stored correctly
-	db.MgrContext.Logger.InfofCtx(ctx, "UpsertDeploymentBundle: Verifying bundle storage for device %s", deviceClientId)
+	db.MgrContext.Logger.InfofCtx(ctx, "UpsertDeploymentBundle: Verifying bundle storage for workloadTarget %s", workloadTargetId)
 
-	verifyBundle, verifyErr := db.GetDeploymentBundle(ctx, deviceClientId)
+	verifyBundle, verifyErr := db.GetDeploymentBundle(ctx, workloadTargetId)
 	if verifyErr != nil {
 		db.MgrContext.Logger.ErrorfCtx(ctx,
 			"UpsertDeploymentBundle: CRITICAL - Bundle not found after storage: %v", verifyErr)
@@ -950,7 +950,7 @@ func (db *MargoDatabase) UpsertDeploymentBundle(ctx context.Context, bundleRow D
 		})
 	}
 
-	db.MgrContext.Logger.InfofCtx(ctx, "UpsertDeploymentBundle: Bundle '%s' stored successfully", deviceClientId)
+	db.MgrContext.Logger.InfofCtx(ctx, "UpsertDeploymentBundle: Bundle '%s' stored successfully", workloadTargetId)
 	return nil
 }
 
@@ -978,54 +978,54 @@ func (db *MargoDatabase) DebugListAllBundles(ctx context.Context) {
 	}
 }
 
-func (db *MargoDatabase) GetDeploymentBundle(ctx context.Context, targetId string) (*DeploymentBundleRow, error) {
+func (db *MargoDatabase) GetDeploymentBundle(ctx context.Context, workloadtargetID string) (*DeploymentBundleRow, error) {
 	entry, err := db.StateProvider.Get(ctx, states.GetRequest{
 		Metadata: db.bundleMetadata,
-		ID:       targetId,
+		ID:       workloadtargetID,
 	})
 	if err != nil {
-		db.MgrContext.Logger.ErrorfCtx(ctx, "GetDeploymentBundle: failed to get deployment bundle for '%s': %v", targetId, err)
-		return nil, fmt.Errorf("failed to get deployment bundle for '%s': %w", targetId, err)
+		db.MgrContext.Logger.ErrorfCtx(ctx, "GetDeploymentBundle: failed to get deployment bundle for '%s': %v", workloadtargetID, err)
+		return nil, fmt.Errorf("failed to get deployment bundle for '%s': %w", workloadtargetID, err)
 	}
 
 	var bundle DeploymentBundleRow
 	jData, _ := json.Marshal(entry.Body)
 	err = json.Unmarshal(jData, &bundle)
 	if err != nil {
-		db.MgrContext.Logger.ErrorfCtx(ctx, "GetDeploymentBundle: Failed to unmarshal deployment bundle for '%s': %v", targetId, err)
-		return nil, fmt.Errorf("failed to unmarshal deployment bundle for '%s': %w", targetId, err)
+		db.MgrContext.Logger.ErrorfCtx(ctx, "GetDeploymentBundle: Failed to unmarshal deployment bundle for '%s': %v", workloadtargetID, err)
+		return nil, fmt.Errorf("failed to unmarshal deployment bundle for '%s': %w", workloadtargetID, err)
 	}
 
-	db.MgrContext.Logger.InfofCtx(ctx, "GetDeploymentBundle: deployment bundle for '%s' retrieved successfully", targetId)
+	db.MgrContext.Logger.InfofCtx(ctx, "GetDeploymentBundle: deployment bundle for '%s' retrieved successfully", workloadtargetID)
 	return &bundle, nil
 }
 
-func (db *MargoDatabase) DeleteDeploymentBundle(ctx context.Context, deviceClientId string, publishEvent bool) error {
+func (db *MargoDatabase) DeleteDeploymentBundle(ctx context.Context, workloadtargetID string, publishEvent bool) error {
 	// Get existing bundle for cleanup
-	existingBundle, err := db.GetDeploymentBundle(ctx, deviceClientId)
+	existingBundle, err := db.GetDeploymentBundle(ctx, workloadtargetID)
 	if err != nil {
 		// Return nil if bundle doesn't exist (not an error)
 		if strings.Contains(err.Error(), "not found") || strings.Contains(err.Error(), "Not Found") {
-			db.MgrContext.Logger.InfofCtx(ctx, "DeleteDeploymentBundle: No bundle to delete for device '%s'", deviceClientId)
+			db.MgrContext.Logger.InfofCtx(ctx, "DeleteDeploymentBundle: No bundle to delete for workloadTarget '%s'", workloadtargetID)
 			return nil
 		}
-		db.MgrContext.Logger.WarnfCtx(ctx, "DeleteDeploymentBundle: Failed to get bundle for device '%s': %v", deviceClientId, err)
+		db.MgrContext.Logger.WarnfCtx(ctx, "DeleteDeploymentBundle: Failed to get bundle for workloadTarget '%s': %v", workloadtargetID, err)
 		return err
 	}
 
 	// Delete from database
 	err = db.StateProvider.Delete(ctx, states.DeleteRequest{
 		Metadata: db.bundleMetadata,
-		ID:       deviceClientId,
+		ID:       workloadtargetID,
 	})
 	if err != nil {
 		//  Ignore "not found" errors on deletion
 		if strings.Contains(err.Error(), "not found") || strings.Contains(err.Error(), "Not Found") {
-			db.MgrContext.Logger.InfofCtx(ctx, "DeleteDeploymentBundle: Bundle already deleted for device '%s'", deviceClientId)
+			db.MgrContext.Logger.InfofCtx(ctx, "DeleteDeploymentBundle: Bundle already deleted for workloadTarget: '%s'", workloadtargetID)
 			return nil
 		}
-		db.MgrContext.Logger.ErrorfCtx(ctx, "DeleteDeploymentBundle: Failed to delete bundle for device '%s': %v", deviceClientId, err)
-		return fmt.Errorf("failed to delete deployment bundle for device '%s': %w", deviceClientId, err)
+		db.MgrContext.Logger.ErrorfCtx(ctx, "DeleteDeploymentBundle: Failed to delete bundle for workloadTarget '%s': %v", workloadtargetID, err)
+		return fmt.Errorf("failed to delete deployment bundle for device '%s': %w", workloadtargetID, err)
 	}
 
 	// Cleanup archive file if it exists
@@ -1037,7 +1037,7 @@ func (db *MargoDatabase) DeleteDeploymentBundle(ctx context.Context, deviceClien
 		}
 	}
 
-	db.MgrContext.Logger.InfofCtx(ctx, "DeleteDeploymentBundle: Bundle deleted successfully for device '%s'", deviceClientId)
+	db.MgrContext.Logger.InfofCtx(ctx, "DeleteDeploymentBundle: Bundle deleted successfully for workloadTarget '%s'", workloadtargetID)
 
 	// Publish event if requested
 	if publishEvent && existingBundle != nil {
@@ -1052,7 +1052,7 @@ func (db *MargoDatabase) DeleteDeploymentBundle(ctx context.Context, deviceClien
 	return nil
 }
 
-func (db *MargoDatabase) UpsertDeviceIdentity(ctx context.Context, targetSpiffeId string, workloadTargetId string) error {
+func (db *MargoDatabase) UpsertWorkloadTargetIdentity(ctx context.Context, targetSpiffeId string, workloadTargetId string) error {
 	if targetSpiffeId == "" {
 		return fmt.Errorf("spiffeId cannot be empty")
 	}
@@ -1069,11 +1069,11 @@ func (db *MargoDatabase) UpsertDeviceIdentity(ctx context.Context, targetSpiffeI
 
 	// record already exists, update the row
 	if err == nil {
-		var row DeviceIdentityRow
+		var row WorkloadTargetIdentityRow
 		jData, _ := json.Marshal(entry.Body)
 		err = json.Unmarshal(jData, &row)
 		if err != nil {
-			db.MgrContext.Logger.ErrorfCtx(ctx, "UpsertDeviceIdentity: failed to unmarshal device identity '%s': %v", targetSpiffeId, err)
+			db.MgrContext.Logger.ErrorfCtx(ctx, "UpsertWorkloadTargetIdentity: failed to unmarshal device identity '%s': %v", targetSpiffeId, err)
 			return fmt.Errorf("failed to unmarshal device identity '%s': %w", targetSpiffeId, err)
 		}
 
@@ -1088,7 +1088,7 @@ func (db *MargoDatabase) UpsertDeviceIdentity(ctx context.Context, targetSpiffeI
 	// append new targetId
 	targetIds = append(targetIds, workloadTargetId)
 
-	row := DeviceIdentityRow{
+	row := WorkloadTargetIdentityRow{
 		SpiffeId:  targetSpiffeId,
 		TargetIds: targetIds,
 	}
@@ -1103,15 +1103,15 @@ func (db *MargoDatabase) UpsertDeviceIdentity(ctx context.Context, targetSpiffeI
 		},
 	})
 	if err != nil {
-		db.MgrContext.Logger.ErrorfCtx(ctx, "UpsertDeviceIdentity: failed to upsert device identity '%s': %v", targetSpiffeId, err)
+		db.MgrContext.Logger.ErrorfCtx(ctx, "UpsertWorkloadTargetIdentity: failed to upsert workloadTarget identity '%s': %v", targetSpiffeId, err)
 		return fmt.Errorf("failed to upsert device identity '%s': %w", targetSpiffeId, err)
 	}
 
-	db.MgrContext.Logger.InfofCtx(ctx, "UpsertDeviceIdentity: device identity '%s' stored successfully with %d target(s)", targetSpiffeId, len(targetIds))
+	db.MgrContext.Logger.InfofCtx(ctx, "UpsertWorkloadTargetIdentity: workloadTarget identity '%s' stored successfully with %d target(s)", targetSpiffeId, len(targetIds))
 	return nil
 }
 
-func (db *MargoDatabase) GetDeviceIdentity(ctx context.Context, spiffeId string) (*DeviceIdentityRow, error) {
+func (db *MargoDatabase) GetWorkloadTargetIdentity(ctx context.Context, spiffeId string) (*WorkloadTargetIdentityRow, error) {
 	entry, err := db.StateProvider.Get(ctx, states.GetRequest{
 		Metadata: db.deviceIdentityMetadata,
 		ID:       spiffeId,
@@ -1122,44 +1122,44 @@ func (db *MargoDatabase) GetDeviceIdentity(ctx context.Context, spiffeId string)
 				return nil, err
 			}
 		}
-		db.MgrContext.Logger.ErrorfCtx(ctx, "GetDeviceIdentity: Failed to get device identity '%s': %v", spiffeId, err)
-		return nil, fmt.Errorf("failed to get device identity '%s': %w", spiffeId, err)
+		db.MgrContext.Logger.ErrorfCtx(ctx, "GetWorkloadTargetIdentity: Failed to get workloadTarget identity '%s': %v", spiffeId, err)
+		return nil, fmt.Errorf("failed to get workloadTarget identity '%s': %w", spiffeId, err)
 	}
 
-	var row DeviceIdentityRow
+	var row WorkloadTargetIdentityRow
 	jData, _ := json.Marshal(entry.Body)
 	err = json.Unmarshal(jData, &row)
 	if err != nil {
-		db.MgrContext.Logger.ErrorfCtx(ctx, "GetDeviceIdentity: Failed to unmarshal device identity '%s': %v", spiffeId, err)
+		db.MgrContext.Logger.ErrorfCtx(ctx, "GetWorkloadTargetIdentity: Failed to unmarshal workloadTarget identity '%s': %v", spiffeId, err)
 		return nil, fmt.Errorf("failed to unmarshal device identity '%s': %w", spiffeId, err)
 	}
 
-	db.MgrContext.Logger.InfofCtx(ctx, "GetDeviceIdentity: device identity '%s' retrieved successfully", spiffeId)
+	db.MgrContext.Logger.InfofCtx(ctx, "GetWorkloadTargetIdentity: workloadTarget identity '%s' retrieved successfully", spiffeId)
 	return &row, nil
 }
 
-func (db *MargoDatabase) ListDeviceIdentities(ctx context.Context) ([]DeviceIdentityRow, error) {
-	var identities []DeviceIdentityRow
+func (db *MargoDatabase) ListWorkloadTargetIdentities(ctx context.Context) ([]WorkloadTargetIdentityRow, error) {
+	var identities []WorkloadTargetIdentityRow
 	entries, _, err := db.StateProvider.List(ctx, states.ListRequest{
 		Metadata: db.deviceIdentityMetadata,
 	})
 	if err != nil {
-		db.MgrContext.Logger.ErrorfCtx(ctx, "ListDeviceIdentities: Failed to list device identities: %v", err)
-		return nil, fmt.Errorf("failed to list device identities: %w", err)
+		db.MgrContext.Logger.ErrorfCtx(ctx, "ListWorkloadTargetIdentities: Failed to list workloadTarget identities: %v", err)
+		return nil, fmt.Errorf("failed to list workloadTarget identities: %w", err)
 	}
 
 	for _, entry := range entries {
-		var row DeviceIdentityRow
+		var row WorkloadTargetIdentityRow
 		jData, _ := json.Marshal(entry.Body)
 		err = json.Unmarshal(jData, &row)
 		if err == nil {
 			identities = append(identities, row)
 		} else {
-			db.MgrContext.Logger.WarnfCtx(ctx, "ListDeviceIdentities: Failed to unmarshal entry: %v", err)
+			db.MgrContext.Logger.WarnfCtx(ctx, "ListWorkloadTargetIdentities: Failed to unmarshal entry: %v", err)
 		}
 	}
 
-	db.MgrContext.Logger.InfofCtx(ctx, "ListDeviceIdentities: Listed %d device identities successfully", len(identities))
+	db.MgrContext.Logger.InfofCtx(ctx, "ListWorkloadTargetIdentities: Listed %d workloadTarget identities successfully", len(identities))
 	return identities, nil
 }
 

@@ -104,16 +104,16 @@ func (s *DeploymentBundleManager) upsertObjectInCache(topic string, event v1alph
 
 		//  Add nil checks before accessing DeviceRef
 		if deployment.DeploymentRequest.Spec.DeviceRef != nil && deployment.DeploymentRequest.Spec.DeviceRef.Id != nil {
-			deviceId := *deployment.DeploymentRequest.Spec.DeviceRef.Id
-			deploymentBundleLogger.InfofCtx(context.Background(), "upsertObjectInCache: Triggering bundle rebuild for device %s", deviceId)
-			err = s.rebuildTheBundleForDevice(context.Background(), deviceId)
+			workloadTargetID := *deployment.DeploymentRequest.Spec.DeviceRef.Id
+			deploymentBundleLogger.InfofCtx(context.Background(), "upsertObjectInCache: Triggering bundle rebuild for workloadTarget %s", workloadTargetID)
+			err = s.rebuildTheBundleForWorkloadTarget(context.Background(), workloadTargetID)
 			if err != nil {
-				deploymentBundleLogger.ErrorfCtx(context.Background(), "upsertObjectInCache: Failed to rebuild bundle for device %s: %v", deviceId, err)
+				deploymentBundleLogger.ErrorfCtx(context.Background(), "upsertObjectInCache: Failed to rebuild bundle for workloadTarget %s: %v", workloadTargetID, err)
 			} else {
-				deploymentBundleLogger.InfofCtx(context.Background(), "upsertObjectInCache: Successfully rebuilt bundle for device %s", deviceId)
+				deploymentBundleLogger.InfofCtx(context.Background(), "upsertObjectInCache: Successfully rebuilt bundle for workloadTarget %s", workloadTargetID)
 			}
 		} else {
-			deploymentBundleLogger.WarnfCtx(context.Background(), "upsertObjectInCache: Deployment %s has no device reference",
+			deploymentBundleLogger.WarnfCtx(context.Background(), "upsertObjectInCache: Deployment %s has no workloadTarget reference",
 				*deployment.DeploymentRequest.Id)
 		}
 	default:
@@ -152,28 +152,28 @@ func (s *DeploymentBundleManager) deleteObjectFromCache(topic string, event v1al
 	return nil
 }
 
-func (s *DeploymentBundleManager) rebuildTheBundleForDevice(ctx context.Context, deviceClientId string) error {
-	deploymentBundleLogger.InfofCtx(ctx, "rebuildTheBundleForDevice: Starting bundle rebuild for device %s", deviceClientId)
+func (s *DeploymentBundleManager) rebuildTheBundleForWorkloadTarget(ctx context.Context, workloadTargetID string) error {
+	deploymentBundleLogger.InfofCtx(ctx, "rebuildTheBundleForWorkloadTarget: Starting bundle rebuild for worklaodTarget %s", workloadTargetID)
 
 	// Use uint64 for all version calculations
 	manifestVersionInt := uint64(1)
 	var oldArchivePath string
 
 	// Check for existing bundle to increment version
-	existingBundle, err := s.Database.GetDeploymentBundle(ctx, deviceClientId)
+	existingBundle, err := s.Database.GetDeploymentBundle(ctx, workloadTargetID)
 	if err == nil && existingBundle != nil {
 		// CAST: float32 to uint64 for increment operation
 		manifestVersionInt = uint64(existingBundle.Manifest.ManifestVersion) + 1
 		oldArchivePath = existingBundle.ArchivePath // ✅ Save for cleanup later
-		deploymentBundleLogger.InfofCtx(ctx, "rebuildTheBundleForDevice: Found existing bundle version %d, incrementing to %d",
+		deploymentBundleLogger.InfofCtx(ctx, "rebuildTheBundleForWorkloadTarget: Found existing bundle version %d, incrementing to %d",
 			uint64(existingBundle.Manifest.ManifestVersion), manifestVersionInt)
 	}
 
-	// Get all deployments for this device
-	dbRows, err := s.Database.GetDeploymentsByDevice(ctx, deviceClientId)
+	// Get all deployments for this workloadTarget
+	dbRows, err := s.Database.GetDeploymentsByWorkloadTarget(ctx, workloadTargetID)
 	if err != nil {
-		deploymentBundleLogger.ErrorfCtx(ctx, "rebuildTheBundleForDevice: Failed to get deployments for device %s: %v", deviceClientId, err)
-		return fmt.Errorf("failed to get deployments for device client: %s, err: %w", deviceClientId, err)
+		deploymentBundleLogger.ErrorfCtx(ctx, "rebuildTheBundleForWorkloadTarget: Failed to get deployments for workloadTarget: %s: %v", workloadTargetID, err)
+		return fmt.Errorf("failed to get deployments for workloadTarget: %s, err: %w", workloadTargetID, err)
 	}
 
 	// Filter out deployments in REMOVING or REMOVED states
@@ -186,13 +186,13 @@ func (s *DeploymentBundleManager) rebuildTheBundleForDevice(ctx context.Context,
 			state != margoStdAPI.DeploymentStatusManifestStatusStateRemoved {
 			activeDeployments = append(activeDeployments, row)
 		} else {
-			deploymentBundleLogger.InfofCtx(ctx, "rebuildTheBundleForDevice: Excluding deployment %s in state '%s' from bundle",
+			deploymentBundleLogger.InfofCtx(ctx, "rebuildTheBundleForWorkloadTarget: Excluding deployment %s in state '%s' from bundle",
 				*row.DesiredState.Id, state)
 		}
 	}
 
-	deploymentBundleLogger.InfofCtx(ctx, "rebuildTheBundleForDevice: Found %d total deployments, %d active (excluded %d removing/removed) for device %s",
-		len(dbRows), len(activeDeployments), len(dbRows)-len(activeDeployments), deviceClientId)
+	deploymentBundleLogger.InfofCtx(ctx, "rebuildTheBundleForWorkloadTarget: Found %d total deployments, %d active (excluded %d removing/removed) for workloadTarget %s",
+		len(dbRows), len(activeDeployments), len(dbRows)-len(activeDeployments), workloadTargetID)
 
 	// Create manifest with CAST: uint64 to float32
 	newBundleManifest := margoStdAPI.UnsignedAppStateManifest{
@@ -210,20 +210,20 @@ func (s *DeploymentBundleManager) rebuildTheBundleForDevice(ctx context.Context,
 			return *activeDeployments[i].DesiredState.Id < *activeDeployments[j].DesiredState.Id
 		})
 
-		deploymentBundleLogger.InfofCtx(ctx, "rebuildTheBundleForDevice: Sorted %d active deployments for deterministic bundle creation", len(activeDeployments))
+		deploymentBundleLogger.InfofCtx(ctx, "rebuildTheBundleForWorkloadTarget: Sorted %d active deployments for deterministic bundle creation", len(activeDeployments))
 
 		// Create archive for deployments
 		archiver := archive.NewArchiver(archive.ArchiveFormatTarGZ)
 
 		for _, row := range activeDeployments {
-			deploymentBundleLogger.InfofCtx(ctx, "rebuildTheBundleForDevice: Adding deployment %s (state: %s) to bundle",
+			deploymentBundleLogger.InfofCtx(ctx, "rebuildTheBundleForWorkloadTarget: Adding deployment %s (state: %s) to bundle",
 				*row.DesiredState.Id, row.DesiredState.Status.Status.State)
 
 			// Use JSON-to-YAML conversion to preserve component data
 			// First marshal to JSON (which handles union types correctly via MarshalJSON())
 			jsonData, err := json.Marshal(row.DesiredState.AppDeploymentManifest)
 			if err != nil {
-				deploymentBundleLogger.ErrorfCtx(ctx, "rebuildTheBundleForDevice: Failed to marshal deployment to JSON %s: %v",
+				deploymentBundleLogger.ErrorfCtx(ctx, "rebuildTheBundleForWorkloadTarget: Failed to marshal deployment to JSON %s: %v",
 					*row.DesiredState.Id, err)
 				return fmt.Errorf("failed to marshal deployment to JSON: %w", err)
 			}
@@ -231,14 +231,14 @@ func (s *DeploymentBundleManager) rebuildTheBundleForDevice(ctx context.Context,
 			// Convert JSON to YAML (preserves all data including components)
 			var yamlInterface interface{}
 			if err := json.Unmarshal(jsonData, &yamlInterface); err != nil {
-				deploymentBundleLogger.ErrorfCtx(ctx, "rebuildTheBundleForDevice: Failed to unmarshal JSON %s: %v",
+				deploymentBundleLogger.ErrorfCtx(ctx, "rebuildTheBundleForWorkloadTarget: Failed to unmarshal JSON %s: %v",
 					*row.DesiredState.Id, err)
 				return fmt.Errorf("failed to unmarshal JSON: %w", err)
 			}
 
 			data, err := yaml.Marshal(yamlInterface)
 			if err != nil {
-				deploymentBundleLogger.ErrorfCtx(ctx, "rebuildTheBundleForDevice: Failed to marshal to YAML %s: %v",
+				deploymentBundleLogger.ErrorfCtx(ctx, "rebuildTheBundleForWorkloadTarget: Failed to marshal to YAML %s: %v",
 					*row.DesiredState.Id, err)
 				return fmt.Errorf("failed to marshal to YAML: %w", err)
 			}
@@ -246,21 +246,21 @@ func (s *DeploymentBundleManager) rebuildTheBundleForDevice(ctx context.Context,
 			filename := fmt.Sprintf("%s.yaml", *row.DesiredState.Id)
 			_, _, err = archiver.AppendContent(data, filename)
 			if err != nil {
-				deploymentBundleLogger.ErrorfCtx(ctx, "rebuildTheBundleForDevice: Failed to add deployment content: %v", err)
+				deploymentBundleLogger.ErrorfCtx(ctx, "rebuildTheBundleForWorkloadTarget: Failed to add deployment content: %v", err)
 				return fmt.Errorf("failed to append content to bundle: %w", err)
 			}
 
 			// Calculate digest of the YAML content (not the archive)
 			yamlDigest, err := crypto.GetDigestOfContent(data)
 			if err != nil {
-				deploymentBundleLogger.ErrorfCtx(ctx, "rebuildTheBundleForDevice: Failed to calculate digest: %v", err)
+				deploymentBundleLogger.ErrorfCtx(ctx, "rebuildTheBundleForWorkloadTarget: Failed to calculate digest: %v", err)
 				return fmt.Errorf("failed to calculate digest of deployment content: %w", err)
 			}
 
 			//------------ Store exact raw bytes used for the digest -------------
 			row.DesiredState.RawYAML = data
 			if err := s.Database.UpsertDeploymentDesiredState(ctx, *row.DesiredState.Id, row.DesiredState, false); err != nil {
-				deploymentBundleLogger.WarnfCtx(ctx, "rebuildTheBundleForDevice: Failed to store RawYAML for deployment %s: %v",
+				deploymentBundleLogger.WarnfCtx(ctx, "rebuildTheBundleForWorkloadTarget: Failed to store RawYAML for deployment %s: %v",
 					*row.DesiredState.Id, err)
 			}
 			// -----------------------------------------------------------------------
@@ -294,27 +294,27 @@ func (s *DeploymentBundleManager) rebuildTheBundleForDevice(ctx context.Context,
 			Url:       &bundleDownloadUrl,
 		}
 
-		deploymentBundleLogger.InfofCtx(ctx, "rebuildTheBundleForDevice: Created archive with digest: %s, path: %s, size: %d bytes",
+		deploymentBundleLogger.InfofCtx(ctx, "rebuildTheBundleForWorkloadTarget: Created archive with digest: %s, path: %s, size: %d bytes",
 			archiveDigest, archivePath, archiveSize)
 	} else {
-		deploymentBundleLogger.InfofCtx(ctx, "rebuildTheBundleForDevice: No active deployments for device %s, creating empty bundle", deviceClientId)
+		deploymentBundleLogger.InfofCtx(ctx, "rebuildTheBundleForWorkloadTarget: No active deployments for workloadTarget %s, creating empty bundle", workloadTargetID)
 	}
 
 	// ✅ Store new bundle FIRST (atomic replacement)
 	if err := s.Database.UpsertDeploymentBundle(ctx, DeploymentBundleRow{
-		DeviceClientId: deviceClientId,
-		Manifest:       newBundleManifest,
-		ArchivePath:    archivePath,
+		WorkloadTargetID: workloadTargetID,
+		Manifest:         newBundleManifest,
+		ArchivePath:      archivePath,
 	}, true); err != nil {
 		return fmt.Errorf("failed to upsert deployment bundle: %w", err)
 	}
 
 	// ✅ NOW cleanup old archive file (after new bundle is safely stored)
 	if oldArchivePath != "" && oldArchivePath != archivePath {
-		deploymentBundleLogger.InfofCtx(ctx, "rebuildTheBundleForDevice: Cleaning up old archive file: %s", oldArchivePath)
+		deploymentBundleLogger.InfofCtx(ctx, "rebuildTheBundleForWorkloadTarget: Cleaning up old archive file: %s", oldArchivePath)
 		if err := os.Remove(oldArchivePath); err != nil {
 			// Log warning but don't fail - cleanup is best-effort
-			deploymentBundleLogger.WarnfCtx(ctx, "rebuildTheBundleForDevice: Failed to remove old archive file %s: %v (continuing anyway)", oldArchivePath, err)
+			deploymentBundleLogger.WarnfCtx(ctx, "rebuildTheBundleForWorkloadTarget: Failed to remove old archive file %s: %v (continuing anyway)", oldArchivePath, err)
 		}
 	}
 
@@ -322,7 +322,7 @@ func (s *DeploymentBundleManager) rebuildTheBundleForDevice(ctx context.Context,
 	s.Database.DebugListAllBundles(ctx)
 
 	// CAST: Use manifestVersionInt (uint64) for proper integer logging
-	deploymentBundleLogger.InfofCtx(ctx, "rebuildTheBundleForDevice: Successfully created bundle for device %s with %d active deployments (version %d)",
-		deviceClientId, len(activeDeployments), manifestVersionInt)
+	deploymentBundleLogger.InfofCtx(ctx, "rebuildTheBundleForWorkloadTarget: Successfully created bundle for workloadTarget %s with %d active deployments (version %d)",
+		workloadTargetID, len(activeDeployments), manifestVersionInt)
 	return nil
 }

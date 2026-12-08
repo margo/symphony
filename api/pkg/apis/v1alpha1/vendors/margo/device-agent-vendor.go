@@ -245,10 +245,10 @@ func (self *DeviceAgentVendor) onDeploymentStatusUpdate(request v1alpha2.COARequ
 		})
 	defer span.End()
 
-	deviceClientId, err := ExtractPeerSpiffeID(request)
+	workloadTargetSpiffeID, err := ExtractPeerSpiffeID(request)
 	if err != nil {
 		return problemResponse(margoStdSbiAPI.NewInvalidRequest(
-			fmt.Sprintf("failed to extract device spiffeId: %s", err.Error()),
+			fmt.Sprintf("failed to extract workloadTarget spiffeId: %s", err.Error()),
 			"/api/v1/deployments/{deploymentId}/status",
 		))
 	}
@@ -282,8 +282,8 @@ func (self *DeviceAgentVendor) onDeploymentStatusUpdate(request v1alpha2.COARequ
 		))
 	}
 
-	// deviceClientId is the SPIFFE ID of the device making the request.
-	targetID, err := self.retrieveTargetIdFromSpiffeId(pCtx, deviceClientId)
+	// workloadTargetSpiffeID is the SPIFFE ID of the workloadTarget making the request.
+	targetID, err := self.retrieveTargetIdFromSpiffeId(pCtx, workloadTargetSpiffeID)
 	if err != nil {
 		return problemResponse(margoStdSbiAPI.NewInternalError(
 			err.Error(),
@@ -294,7 +294,7 @@ func (self *DeviceAgentVendor) onDeploymentStatusUpdate(request v1alpha2.COARequ
 		targetID = statusReq.WorkloadTargetId
 	}
 
-	if err := self.DeviceManager.OnDeploymentStatus(pCtx, deviceClientId, targetID, deploymentId, string(statusReq.Status.State), uint64(statusReq.AdoptedManifestVersion)); err != nil {
+	if err := self.DeviceManager.OnDeploymentStatus(pCtx, workloadTargetSpiffeID, targetID, deploymentId, string(statusReq.Status.State), uint64(statusReq.AdoptedManifestVersion)); err != nil {
 		return problemResponse(margoStdSbiAPI.NewInternalError(
 			fmt.Sprintf("failed to update deployment status: %s", err.Error()),
 			fmt.Sprintf("/api/v1/deployments/%s/status", deploymentId),
@@ -332,22 +332,22 @@ func (self *DeviceAgentVendor) getDesiredManifest(request v1alpha2.COARequest) v
 		))
 	}
 
-	deviceClientId, err := ExtractPeerSpiffeID(request)
+	workloadTargetSpiffeID, err := ExtractPeerSpiffeID(request)
 	if err != nil {
 		return problemResponse(margoStdSbiAPI.NewInternalError(
-			"failed to extract device spiffeId",
+			"failed to extract workloadTarget spiffeId",
 			"/api/v1/deployments",
 		))
 	}
 
-	deviceVendorLogger.InfofCtx(pCtx, "Processing request for deviceClientId: %s", deviceClientId)
+	deviceVendorLogger.InfofCtx(pCtx, "Processing request for workloadTargetSpiffeID: %s", workloadTargetSpiffeID)
 
 	// Fix: Use lowercase header key
 	digest := headers["if-none-match"]
 	deviceVendorLogger.DebugfCtx(pCtx, "If-None-Match digest: %s", digest)
 
-	// deviceClientId is the SPIFFE ID of the device making the request.
-	workloadTargetID, err := self.retrieveTargetIdFromSpiffeId(pCtx, deviceClientId)
+	// workloadTargetSpiffeID is the SPIFFE ID of the workload making the request.
+	workloadTargetID, err := self.retrieveTargetIdFromSpiffeId(pCtx, workloadTargetSpiffeID)
 	if err != nil {
 		return problemResponse(margoStdSbiAPI.NewInternalError(
 			err.Error(),
@@ -457,16 +457,16 @@ func (self *DeviceAgentVendor) downloadBundle(request v1alpha2.COARequest) v1alp
 		}
 	}
 
-	deviceClientId, err := ExtractPeerSpiffeID(request)
+	workloadTargetSpiffeID, err := ExtractPeerSpiffeID(request)
 	if err != nil {
 		return problemResponse(margoStdSbiAPI.NewInvalidRequest(
-			fmt.Sprintf("failed to extract device spiffeId: %s", err.Error()),
+			fmt.Sprintf("failed to extract workloadTarget spiffeId: %s", err.Error()),
 			"/api/v1/bundles/{digest}",
 		))
 	}
 
-	// deviceClientId is the SPIFFE ID of the device making the request.
-	targetDeviceID, err := self.retrieveTargetIdFromSpiffeId(pCtx, deviceClientId)
+	// workloadTargetSpiffeID is the SPIFFE ID of the workloadTarget making the request.
+	workloadTargetID, err := self.retrieveTargetIdFromSpiffeId(pCtx, workloadTargetSpiffeID)
 	if err != nil {
 		return problemResponse(margoStdSbiAPI.NewInternalError(
 			err.Error(),
@@ -487,7 +487,7 @@ func (self *DeviceAgentVendor) downloadBundle(request v1alpha2.COARequest) v1alp
 	clientETag := headers["if-none-match"]
 
 	// Get bundle from database
-	path, manifest, err := self.DeviceManager.GetBundle(pCtx, targetDeviceID, &requestedDigest)
+	path, manifest, err := self.DeviceManager.GetBundle(pCtx, workloadTargetID, &requestedDigest)
 	if err != nil {
 		return problemResponse(margoStdSbiAPI.NewInvalidBundle(
 			fmt.Sprintf("bundle not found for digest %s", requestedDigest),
@@ -511,8 +511,8 @@ func (self *DeviceAgentVendor) downloadBundle(request v1alpha2.COARequest) v1alp
 
 		if clientETag != "" && clientETagClean == serverETagClean {
 			deviceVendorLogger.InfofCtx(pCtx,
-				"Bundle not modified for device %s (304) - ETag: %s",
-				targetDeviceID, serverETag)
+				"Bundle not modified for workloadTarget %s (304) - ETag: %s",
+				workloadTargetID, serverETag)
 
 			// Return 304 Not Modified
 			return v1alpha2.COAResponse{
@@ -538,8 +538,8 @@ func (self *DeviceAgentVendor) downloadBundle(request v1alpha2.COARequest) v1alp
 
 	if actualDigest != requestedDigest {
 		deviceVendorLogger.ErrorfCtx(pCtx,
-			"Bundle digest mismatch for device %s: requested=%s, actual=%s",
-			targetDeviceID, requestedDigest, actualDigest)
+			"Bundle digest mismatch for workloadTarget %s: requested=%s, actual=%s",
+			workloadTargetID, requestedDigest, actualDigest)
 
 		// Per spec: "If the server cannot produce content whose digest matches this value
 		// it MUST return 404 Not Found"
@@ -550,8 +550,8 @@ func (self *DeviceAgentVendor) downloadBundle(request v1alpha2.COARequest) v1alp
 	}
 
 	deviceVendorLogger.InfofCtx(pCtx,
-		"Serving bundle for device %s with verified digest %s (%d bytes)",
-		targetDeviceID, actualDigest, len(bundleData))
+		"Serving bundle for workloadTarget %s with verified digest %s (%d bytes)",
+		workloadTargetID, actualDigest, len(bundleData))
 
 	// Set headers directly in fasthttp context
 	setFastHTTPResponseHeaders(request.Context, "application/vnd.margo.bundle.v1+tar+gzip", actualDigest)
@@ -593,8 +593,8 @@ func (self *DeviceAgentVendor) downloadDeployment(request v1alpha2.COARequest) v
 		))
 	}
 
-	// AFTER — no deviceId needed (deploymentId is sufficient to look up deployment)
-	// remove deviceClientId entirely
+	// AFTER — no workloadTargetID needed (deploymentId is sufficient to look up deployment)
+	// remove workloadTargetSpiffeID entirely
 
 	deploymentId := request.Parameters["__deploymentId"]
 	if deploymentId == "" {
@@ -772,15 +772,15 @@ func ExtractPeerSpiffeID(request v1alpha2.COARequest) (string, error) {
 // Retrieves a target ID mapped to a SPIFFE ID.
 // Temporary implementation: assumes a 1:1 SPIFFE-to-target mapping.
 // This is not sufficient for full gateway/sub-device compliance.
-func (self *DeviceAgentVendor) retrieveTargetIdFromSpiffeId(ctx context.Context, tsid string) (string, error) {
-	// deviceClientId is the SPIFFE ID of the device making the request.
-	deviceIdentity, err := self.DeviceManager.Database.GetDeviceIdentity(ctx, tsid)
+func (self *DeviceAgentVendor) retrieveTargetIdFromSpiffeId(ctx context.Context, workloadTargetSpiffeID string) (string, error) {
+	// workloadTargetSpiffeID is the SPIFFE ID of the workloadTarget making the request.
+	workloadTargetIdentity, err := self.DeviceManager.Database.GetWorkloadTargetIdentity(ctx, workloadTargetSpiffeID)
 	if err != nil {
-		return "", fmt.Errorf("failed to get device identity: %s", err.Error())
+		return "", fmt.Errorf("failed to get workloadTarget identity: %s", err.Error())
 	}
 
-	if len(deviceIdentity.TargetIds) == 0 {
-		return "", fmt.Errorf("device identity has no target IDs for device %s", tsid)
+	if len(workloadTargetIdentity.TargetIds) == 0 {
+		return "", fmt.Errorf("workloadTargetIdentity has no target IDs for workloadTarget %s", workloadTargetSpiffeID)
 	}
-	return deviceIdentity.TargetIds[0], nil
+	return workloadTargetIdentity.TargetIds[0], nil
 }

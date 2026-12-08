@@ -441,7 +441,7 @@ func (s *DeviceManager) ShouldReplaceBundle(ctx context.Context, workloadTargetI
 
 		// Create initial empty bundle (version 1) per WFM-SBI.yaml spec
 		initialBundle := DeploymentBundleRow{
-			DeviceClientId: workloadTargetID,
+			WorkloadTargetID: workloadTargetID,
 			Manifest: margoStdAPI.UnsignedAppStateManifest{
 				ManifestVersion: margoStdAPI.ManifestVersion(1.0),
 				Bundle:          nil,
@@ -610,7 +610,7 @@ func (s *DeviceManager) SaveWorkloadTargetProfile(ctx context.Context, workloadT
 }
 
 func (s *DeviceManager) UpdateWorkloadTargetProfile(ctx context.Context, targetSpiffeId string, workloadTargetId string, profile margoStdAPI.Profile) error {
-	err := s.Database.UpsertDeviceIdentity(ctx, targetSpiffeId, workloadTargetId)
+	err := s.Database.UpsertWorkloadTargetIdentity(ctx, targetSpiffeId, workloadTargetId)
 	if err != nil {
 		return err
 	}
@@ -636,20 +636,20 @@ func (s *DeviceManager) UpdateWorkloadTargetProfile(ctx context.Context, targetS
 func (s *DeviceManager) GetWorkloadTargetProfile(ctx context.Context, workloadTargetId string) (*margoStdAPI.Profile, error) {
 	workloadTarget, err := s.Database.GetWorkloadTarget(ctx, workloadTargetId)
 	if err != nil {
-		return nil, fmt.Errorf("failed to get device capabilities: %w", err)
+		return nil, fmt.Errorf("failed to get workloadTarget profile: %w", err)
 	}
 	return workloadTarget.Profile, nil
 }
 
-func (s *DeviceManager) GetDeviceClientUsingId(ctx context.Context, workloadTargetId string) (*WorkloadTargetDatabaseRow, error) {
+func (s *DeviceManager) GetWorkloadTargetUsingId(ctx context.Context, workloadTargetId string) (*WorkloadTargetDatabaseRow, error) {
 	workloadTarget, err := s.Database.GetWorkloadTarget(ctx, workloadTargetId)
 	if err != nil {
-		deviceLogger.ErrorfCtx(ctx, "GetDeviceClientUsingId: Failed to get workloadTarget %s: %v", workloadTarget, err)
+		deviceLogger.ErrorfCtx(ctx, "GetWorkloadTargetUsingId: Failed to get workloadTarget %s: %v", workloadTarget, err)
 		return nil, err
 	}
 
 	if workloadTarget == nil {
-		deviceLogger.ErrorfCtx(ctx, "GetDeviceClientUsingId: workloadTarget %s not found", workloadTarget)
+		deviceLogger.ErrorfCtx(ctx, "GetWorkloadTargetUsingId: workloadTarget %s not found", workloadTarget)
 		return nil, fmt.Errorf("workloadTarget %s not found", workloadTargetId)
 	}
 
