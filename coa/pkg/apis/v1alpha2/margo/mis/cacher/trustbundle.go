@@ -29,7 +29,7 @@ type TrustMaterialCacherConfig struct {
 	MISTrustAnchor []byte
 
 	// TrustPins holds SPKI SHA-256 pins (RFC 7469 §2.4)
-	// for authenticating the MIS HTTPS server. Optional to MISCAPem
+	// for authenticating MIS HTTPS servers at IP-addressed URLs.
 	TrustPins []string
 
 	// TrustBundleURI is an optional well-known URI path

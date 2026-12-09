@@ -210,7 +210,7 @@ func validateAbsoluteURL(raw string) (string, error) {
 	if u.Scheme != "https" {
 		return "", fmt.Errorf("URL '%s' must use the https scheme", raw)
 	}
-	if u.Host == "" {
+	if u.Host == "" || u.Hostname() == "" {
 		return "", fmt.Errorf("URL '%s' must include a host", raw)
 	}
 	return u.Hostname(), nil
@@ -308,6 +308,7 @@ func (h *HttpBinding) Launch(config HttpBindingConfig, endpoints []v1alpha2.Endp
 
 		err = validators.ValidateSpiffeIDWithTrustDomain(spiffeId, tbc.GetTrustDomain(), validators.PrincipalWFM)
 		if err != nil {
+			tbc.Stop()
 			return fmt.Errorf("failed to validate spiffeId with trust domain, err: %w", err)
 		}
 		acc, err := cacher.NewAuthClientCacher(config.MIAF.AuthzPath, httpLogger)
@@ -394,6 +395,12 @@ func (h *HttpBinding) Launch(config HttpBindingConfig, endpoints []v1alpha2.Endp
 
 // Shutdown fasthttp server
 func (h *HttpBinding) Shutdown(ctx context.Context) error {
+	if h.trustBundleCacher != nil {
+		h.trustBundleCacher.Stop()
+	}
+	if h.authClientCacher != nil {
+		h.authClientCacher.Stop()
+	}
 	if err := h.pipeline.Shutdown(ctx); err != nil {
 		return err
 	}
