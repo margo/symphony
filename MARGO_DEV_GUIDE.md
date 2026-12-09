@@ -146,31 +146,74 @@ The binding split does not change Symphony's HB-MVP architecture or the separati
 
 When `mtls` is `true`, the binding must include a valid `miaf` configuration. MIAF connects the WFM's standard Margo APIs to the Margo Identity Service (MIS), establishes the trust material used for SPIFFE identity verification, and supplies the local authorization policy for WFM clients.
 
+The configuration is structured as follows:
+
+```json
+"miaf": {
+  "mis": {
+    "discoveryDocumentURL": "https://mis.margo.org:9443/.well-known/margo",
+    "trustAnchor": "./mis/https-ca.crt",
+    "trustPins": [
+      "sha256/<base64-SPKI-hash>"
+    ],
+    "trustBundle": {
+      "staticPath": "./mis/trust-bundle.json",
+      "uri": "https://mis.margo.org:9443/.well-known/spiffe/bundle.json"
+    },
+    "cacheInterval": 60
+  },
+  "authzPath": "./mis/authorized-clients.json"
+}
+```
+
 The fields have the following meanings:
 
 | Field | Meaning and requirements |
 | ----- | ------------------------ |
-| `miaf.mis.endpoint` | MIS endpoint used to obtain identity/trust information. It is optional only when a static trust bundle is supplied. |
-| `miaf.mis.caPath` | CA certificate used to establish TLS trust when connecting to MIS. It must be provided together with `endpoint`; supplying only one of the two is invalid. |
-| `miaf.mis.cacheInterval` | Refresh interval, in seconds, for the MIS/trust-material cacher. The COA HTTP binding passes this value to the cacher. |
-| `miaf.mis.trustBundle.uri` | URI used to obtain a trust bundle through MIS. If present, `endpoint` and `caPath` are also required. |
-| `miaf.mis.trustBundle.path` | **Required.** Path to a local static trust bundle JSON file in **JWK set format**. The file must be a valid JSON document conforming to the JWK Set specification (RFC 7517). This trust bundle is always loaded at startup and used as the authoritative source of trust material for SPIFFE identity verification. |
-| `miaf.authzPath` | Local JSON file containing the SPIFFE IDs of clients authorized to call standard Margo APIs. The listed IDs must be WFM-client identities. |
+| `miaf.mis.discoveryDocumentURL` | Absolute HTTPS URL of the MIS discovery document (`/.well-known/margo`). The principal fetches this document to resolve MIS-hosted material, including the trust bundle endpoint. A later profile can add fields here without a new configuration input. |
+| `miaf.mis.trustAnchor` | Initial bootstrap anchor: a PEM-encoded CA certificate (RFC 7468) that authenticates the first HTTPS retrieval from MIS. It is provisioned out of band, because it cannot be fetched by the mechanism it protects. |
+| `miaf.mis.trustPins` | Initial bootstrap pins: an array of SPKI SHA-256 pins in the form `sha256/<base64>` (RFC 7469, Section 2.4). An alternative to `trustAnchor`. Pin a CA rather than a leaf certificate, and pin only a CA that certifies MIS endpoints. The pin establishes server identity, so no DNS name is required. |
+| `miaf.mis.trustBundle.staticPath` | **Required.** Path to a local static SPIFFE trust bundle in **JWK Set format** (RFC 7517, no JWTs). Loaded at startup and used as the authoritative trust material until a successful refresh replaces it. |
+| `miaf.mis.trustBundle.uri` | HTTPS URL of the SPIFFE trust bundle endpoint, used to refresh the trust bundle. Each accepted retrieval replaces the bundle held in memory. |
+| `miaf.mis.cacheInterval` | Refresh interval, in seconds, for the MIS and trust-material cacher. |
+| `miaf.authzPath` | Local JSON file listing the SPIFFE IDs of WFM clients authorized to call standard Margo APIs. Each entry must be a WFM-client identity (`wfm-client-id` or full SPIFFE ID). |
 
-The configuration may omit optional fields when the deployment does not use them. The current validation rules require `miaf` and `miaf.mis`; require `endpoint` and `caPath` together; require `miaf.mis.trustBundle.path` as a mandatory field pointing to a valid JWK set JSON file; and require `endpoint` and `caPath` when `trustBundle.uri` is also configured. The `certProvider` on an mTLS binding is separate from the MIS trust configuration: it supplies the WFM's own SVID certificate and private key, and currently must use `certs.localfile`.
+### Trust Material Model
+
+The trust configuration follows the MIAF acquisition model:
+
+- **Bundle floor.** `trustBundle.staticPath` is always required. The `trustBundle.uri` refresh is recommended. After an offline period, the cacher should refresh promptly on reconnection, so a trust-anchor rotation completed while the WFM was offline takes effect.
+- **Bootstrap anchor.** `trustAnchor` or `trustPins` is required whenever MIS material is fetched over HTTPS and the MIS certificate does not validate to the built-in trust store. Provide exactly the form the operator has chosen. Prefer a CA pin over a leaf pin, because a leaf pin breaks on routine certificate renewal.
+- **Anchor lifetime.** The bootstrap anchor should be longer-lived than the SVID-issuing CA. Pre-distribute a successor anchor before the active one expires. A lapsed or compromised anchor cannot be recovered in band and requires out-of-band re-provisioning.
+- **Endpoint validation.** The MIS server identity is validated per RFC 9525, even when a pin matches.
+
+### Validation Rules
+
+The current validation rules are:
+
+- `miaf` and `miaf.mis` are required.
+- `miaf.mis.trustBundle.staticPath` is required and must point to a valid JWK Set JSON file.
+- `miaf.mis.discoveryDocumentURL` must be an absolute HTTPS URL.
+- When `discoveryDocumentURL` is set, exactly one of `trustAnchor` or `trustPins` must be provided, unless the MIS certificate validates to the built-in trust store.
+- `trustBundle.uri` must be an absolute HTTPS URL.
+- `miaf.authzPath` must reference a file containing at least one valid WFM-client ID.
+
+The `certProvider` on an mTLS binding is separate from the MIS trust configuration. It supplies the WFM's own SVID certificate and private key, and it must use `certs.localfile`.
 
 ### How MIAF mTLS Works in Symphony
 
 At startup, the COA host selects only the standard Margo API endpoints for an mTLS binding, validates and parses the MIAF configuration, and validates every configured authorized client SPIFFE ID. The HTTP binding then:
 
-1. Loads and validates the WFM's own X.509 SVID and private key.
-2. Loads the static trust bundle from `miaf.mis.trustBundle.path` (a JWK set JSON file) as the authoritative trust material.
-3. Starts a trust-material cacher backed by MIS and/or the configured trust bundle.
-4. Starts an authorization cacher backed by `miaf.authzPath`.
-5. Builds an mTLS server configuration that verifies client certificates against the current trust bundle.
-6. For each request, extracts the peer certificate's SPIFFE ID and checks it against the authorized-client list before invoking the endpoint handler.
+1. Loads and validates the WFM's own X.509 SVID and private key from `certProvider`.
+2. Loads the static trust bundle from `miaf.mis.trustBundle.staticPath` (a JWK Set) as the initial authoritative trust material.
+3. Establishes the bootstrap trust for MIS fetches from `miaf.mis.trustAnchor` or `miaf.mis.trustPins`.
+4. Fetches the discovery document from `miaf.mis.discoveryDocumentURL` and resolves the trust bundle endpoint from it.
+5. Starts a trust-material cacher that refreshes the bundle from `miaf.mis.trustBundle.uri` every `miaf.mis.cacheInterval` seconds. Each accepted retrieval replaces the held bundle.
+6. Starts an authorization cacher backed by `miaf.authzPath`.
+7. Builds an mTLS server configuration that verifies client certificates against the current trust bundle.
+8. For each request, extracts the peer certificate's SPIFFE ID and checks it against the authorized-client list before invoking the endpoint handler.
 
-Requests without a TLS connection, without a peer certificate, with an invalid SPIFFE ID, or with a SPIFFE ID absent from the authorization file receive HTTP `401 Unauthorized`. The mTLS binding therefore provides both mutual certificate authentication and an explicit local client allow-list; possession of a certificate trusted by the trust bundle alone is not sufficient.
+Requests without a TLS connection, without a peer certificate, with an invalid SPIFFE ID, or with a SPIFFE ID absent from the authorization file receive HTTP `401 Unauthorized`. The mTLS binding therefore provides both mutual certificate authentication and an explicit local client allow-list. Possession of a certificate trusted by the trust bundle alone is not sufficient. local client allow-list; possession of a certificate trusted by the trust bundle alone is not sufficient.
 
 ---
 
@@ -535,12 +578,14 @@ Before starting Symphony with `symphony-api-margo.json`, the following files mus
 | `certificates/server-key.pem` | Private key for the port `8082` server certificate. |
 | `certificates/payload-cert.pem` | WFM X.509 SVID certificate for the MIAF mTLS binding on port `8084`. It must be a valid WFM SVID. |
 | `certificates/payload-key.pem` | Private key matching the WFM SVID. It must be a valid private key. |
-| `mis/https-ca.crt` | CA certificate used to verify the TLS connection from the WFM to the MIS endpoint. |
 | `mis/authorized-clients.json` | Authorized WFM-client SPIFFE IDs. The file must contain at least one valid WFM-client ID. |
-| `mis/trust-bundle.json` | **Required.** Static trust bundle in JWK set format (RFC 7517). Must be a valid JWK set JSON file and is always loaded at startup as the authoritative trust material for SPIFFE identity verification. |
+| `mis/https-ca.crt` | Bootstrap trust anchor (`miaf.mis.trustAnchor`), PEM CA certificate. Required unless `trustPins` is used instead, or the MIS validates to the built-in trust store. |
+| `mis/trust-bundle.json` | **Required.** Static SPIFFE trust bundle (`miaf.mis.trustBundle.staticPath`) in JWK Set format (RFC 7517). Loaded at startup. |
 | `libsymphony.so` | Rust provider shared library. It must be installed in a system library directory or available through `LD_LIBRARY_PATH`; it is not embedded in `symphony-api`. |
 
-The active configuration obtains the SPIFFE trust bundle from `https://mis.margo.org:9443` using the configured MIS endpoint and `mis/https-ca.crt`. The static trust bundle at `miaf.mis.trustBundle.path` is always required and must be a valid JWK set JSON file; it is loaded at startup regardless of whether MIS endpoint access is also configured. When `trustBundle.uri` is configured, the MIS endpoint and CA path are required.
+The active configuration resolves MIS material from `https://mis.margo.org:9443/.well-known/margo`. The initial HTTPS retrieval is authenticated with `mis/https-ca.crt` (`trustAnchor`), and the SPIFFE trust bundle is refreshed from `https://mis.margo.org:9443/.well-known/spiffe/bundle.json` every 60 seconds (`cacheInterval`). The static bundle at `miaf.mis.trustBundle.staticPath` is always required and must be a valid JWK Set JSON file. It is loaded at startup regardless of whether MIS access succeeds.
+
+The `trustPins` entry in the active configuration is an alternative bootstrap anchor. Use either `trustAnchor` or `trustPins` for a given deployment, unless the MIS is reached through the built-in trust store.
 
 The Rust provider shared library must also be available at runtime. It is not part of the Go binary. After building it, either copy `libsymphony.so` to a system library directory such as `/usr/local/lib` and run `ldconfig`, or expose its directory through `LD_LIBRARY_PATH`.
 
@@ -624,6 +669,16 @@ Workflow URL:
 The workflow is intended to be triggered manually through GitHub Actions workflow dispatch. Mention your current symphony branch and corresponding sandbox branch in workflow env.
 
 ---
+
+## MIAF Provisioning Prerequisites
+
+Each WFM must be provisioned out of band before its first connection to MIS. This precondition comes from the MIAF provisioning contract (`miaf2.md`, Section 5).
+
+- **Installed mode.** The operator generates the key pair and installs the SVID and key as `certificates/payload-cert.pem` and `certificates/payload-key.pem`. Renewal requires re-provisioning. Key material is unencrypted PKCS#8 PEM and must travel over an authenticated, encrypted channel.
+- **Enrolled mode (preferred where hardware allows).** The WFM generates its own key pair. The operator exports a PKCS#10 CSR, signs it with the Trust Domain CA, and returns the certificate chain for ingestion.
+- **Bootstrap anchor.** The operator delivers `trustAnchor` or `trustPins` through the same out-of-band channel.
+
+The WFM's conformance documentation should state which acquisition mode it implements and how it protects its private key, for example in a TPM, a secure element, or software storage with named file permissions.
 
 # Vendor Extension Recommendation
 
