@@ -355,6 +355,7 @@ func (s *DeploymentManager) buildDesiredState(deployment margoNonStdAPI.Applicat
 				Name:      deployment.Metadata.Name,
 				Namespace: namespace,
 				// Annotations: deployment.Metadata.Annotations,
+				Labels:           deployment.Metadata.Labels,
 				WorkloadTargetId: *deployment.Spec.DeviceRef.Id,
 			},
 			Id: deployment.Id,

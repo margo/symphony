@@ -7,6 +7,7 @@ import (
 	"strings"
 	"time"
 
+	"github.com/eclipse-symphony/symphony/api/pkg/apis/v1alpha1/managers/margo"
 	"github.com/eclipse-symphony/symphony/cli/utils"
 	"github.com/ghodss/yaml"
 	"github.com/jedib0t/go-pretty/v6/table"
@@ -622,10 +623,10 @@ func extractDeploymentTypesFromProfile(profile nbi.DeviceProfile) string {
 	for _, char := range profile.Characteristics {
 		var label string
 		switch char.Key {
-		case deploymentKeyHelm:
-			label = deploymentKeyHelm
-		case deploymentKeyCompose:
-			label = deploymentKeyCompose
+		case margo.DeploymentProfileKeyHelm:
+			label = margo.DeploymentProfileKeyHelm
+		case margo.DeploymentProfileKeyCompose:
+			label = margo.DeploymentProfileKeyCompose
 		default:
 			continue
 		}
