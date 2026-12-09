@@ -8,7 +8,7 @@ spec:
   appPackageRef:
     id: {{PACKAGE_ID}}
   deviceRef:
-    id: {{DEVICE_ID}}
+    id: {{WORKLOAD_TARGET_ID}}
   deploymentProfile:
     key: margo.org/deployment/helm
     components:
