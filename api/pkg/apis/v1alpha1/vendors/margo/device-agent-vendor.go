@@ -133,7 +133,7 @@ func (self *DeviceAgentVendor) updateWorkloadTargetProfile(request v1alpha2.COAR
 
 	workloadTargetVendorLogger.InfofCtx(pCtx, "V (MargoWorkloadTargetVendor): updateWorkloadTargetProfile, method: %s", request.Method)
 
-	// Extract targetId from URL parameters
+	// Extract workloadTargetId from URL parameters
 	workloadTargetIdRaw := request.Parameters["__workloadTargetId"]
 	if workloadTargetIdRaw == "" {
 		return problemResponse(margoStdSbiAPI.NewInvalidRequest(

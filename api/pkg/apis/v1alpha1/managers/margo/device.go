@@ -217,7 +217,7 @@ func (s *DeviceManager) deleteObjectFromCache(topic string, event v1alpha2.Event
 	case DeploymentDatabaseRow:
 		err = s.Database.DeleteDeployment(context.Background(), *event.Body.(DeploymentDatabaseRow).DeploymentRequest.Id, false)
 	case WorkloadTargetDatabaseRow:
-		err = s.Database.DeleteWorkloadTarget(context.Background(), event.Body.(WorkloadTargetDatabaseRow).TargetId)
+		err = s.Database.DeleteWorkloadTarget(context.Background(), event.Body.(WorkloadTargetDatabaseRow).WorkloadTargetId)
 	case DeploymentBundleRow:
 		//err = s.Database.DeleteDeploymentBundle(context.Background(), event.Body.(DeploymentBundleRow).DeviceClientId, false)
 	default:
@@ -324,7 +324,7 @@ func (dm *DeviceManager) GetToken(ctx context.Context, clientId, clientSecret st
 
 func (dm *DeviceManager) OnboardWorkloadTarget(ctx context.Context, targetSpiffeId, workloadTargetID string, profile margoStdAPI.Profile) error {
 	if err := dm.Database.UpsertWorkloadTarget(ctx, WorkloadTargetDatabaseRow{
-		TargetId:         workloadTargetID,
+		WorkloadTargetId: workloadTargetID,
 		TargetSpiffeId:   targetSpiffeId,
 		OnboardingStatus: margoNonStdAPI.DeviceOnboardStatusONBOARDED,
 		Profile:          &profile,
@@ -357,7 +357,7 @@ func (dm *DeviceManager) ListWorkloadTargets(ctx context.Context) (margoNonStdAP
 			Metadata: margoNonStdAPI.Metadata{
 				CreationTimestamp: &row.CreatedAt,
 			},
-			Id:             &row.TargetId,
+			Id:             &row.WorkloadTargetId,
 			SpiffeIdentity: &row.TargetSpiffeId,
 			Spec: margoNonStdAPI.DeviceSpec{
 				// convert SBI profile to nbi profile

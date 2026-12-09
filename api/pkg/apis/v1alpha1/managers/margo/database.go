@@ -81,8 +81,8 @@ type DeploymentDatabaseRow struct {
 // WorkloadTargetRow represents a workloadTarget record in the database.
 // It contains workload target profile.
 type WorkloadTargetDatabaseRow struct {
-	// This is same as device capabilities.properties.id
-	TargetId string
+	// This is workload target id.
+	WorkloadTargetId string
 
 	// TargetSpiffeId is the unique identifier for the device, MIAF compliant SPIFFE ID
 	TargetSpiffeId string
@@ -179,7 +179,7 @@ type MargoDatabase struct {
 	deploymentMetadata map[string]interface{}
 	deviceMetadata     map[string]interface{}
 	bundleMetadata     map[string]interface{}
-	// This will map target's spiffeId with targetId in a gateway compliant manner.
+	// This will map target's spiffeId with workloadTargetId in a gateway compliant manner.
 	deviceIdentityMetadata map[string]interface{} // "spiffe://trustdomain/margo/wfm/wfmid/client/wfmclient" --> []{"gateway1", "gateway1/device1"}
 }
 
@@ -616,7 +616,7 @@ func (db *MargoDatabase) GetDeploymentsByPackage(ctx context.Context, packageId 
 func (db *MargoDatabase) UpsertWorkloadTarget(ctx context.Context, workloadTarget WorkloadTargetDatabaseRow) error {
 	workloadTarget.UpdatedAt = time.Now().UTC()
 
-	workloadTargetId := workloadTarget.TargetId
+	workloadTargetId := workloadTarget.WorkloadTargetId
 
 	// Add pre-upsert logging
 	db.MgrContext.Logger.InfofCtx(ctx, "UpsertWorkloadTarget: about to store workload target '%s' with status '%s'", workloadTargetId, workloadTarget.OnboardingStatus)
@@ -1085,7 +1085,7 @@ func (db *MargoDatabase) UpsertWorkloadTargetIdentity(ctx context.Context, targe
 		targetIds = row.TargetIds
 	}
 
-	// append new targetId
+	// append new workloadTargetId
 	targetIds = append(targetIds, workloadTargetId)
 
 	row := WorkloadTargetIdentityRow{
