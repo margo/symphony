@@ -20,13 +20,17 @@ import (
 	"github.com/eclipse-symphony/symphony/coa/pkg/apis/v1alpha2/vendors"
 	"github.com/eclipse-symphony/symphony/coa/pkg/logger"
 	"github.com/margo/sandbox/shared-lib/mis/parser"
+
 	margoStdSbiAPI "github.com/margo/sandbox/standard/generatedCode/wfm/sbi"
+
 	"github.com/valyala/fasthttp"
 	"gopkg.in/yaml.v2"
 )
 
-var deviceVendorLogger = logger.NewLogger("coa.runtime")
-
+var (
+	deviceVendorLogger         = logger.NewLogger("coa.runtime")
+	workloadTargetVendorLogger = logger.NewLogger("coa.runtime")
+)
 var validDeviceIdPattern = regexp.MustCompile(`^[A-Za-z0-9._~-]+(\/[A-Za-z0-9._~-]+)*$`)
 
 type DeviceAgentVendor struct {
@@ -97,13 +101,13 @@ func (self *DeviceAgentVendor) GetEndpoints() []v1alpha2.Endpoint {
 			// Handler:    self.deleteDevice, //TODO: Update delete flow here
 			Parameters: []string{"deviceId?"},
 		},
-		// PUT /api/v1/capabilities/{deviceId}
+		// PUT /api/v1/profile/{workloadTargetId}
 		{
 			Methods:    []string{fasthttp.MethodPut},
-			Route:      route + "/capabilities/{deviceId}",
+			Route:      route + "/profile/{workloadTargetId}",
 			Version:    self.Version,
-			Handler:    self.updateDeviceCapabilities,
-			Parameters: []string{"deviceId?"},
+			Handler:    self.updateWorkloadTargetProfile,
+			Parameters: []string{"workloadTargetId?"},
 		},
 		// POST /api/v1/deployments/{deploymentId}/status
 		{
@@ -116,36 +120,36 @@ func (self *DeviceAgentVendor) GetEndpoints() []v1alpha2.Endpoint {
 	}
 }
 
-// Handler for PUT /device/{deviceId}/capabilities
-func (self *DeviceAgentVendor) updateDeviceCapabilities(request v1alpha2.COARequest) v1alpha2.COAResponse {
-	pCtx, span := observability.StartSpan("Margo Device Vendor",
+// Handler for PUT /profile/{workloadTargetId}
+func (self *DeviceAgentVendor) updateWorkloadTargetProfile(request v1alpha2.COARequest) v1alpha2.COAResponse {
+	pCtx, span := observability.StartSpan("margo workload target vendor",
 		request.Context,
 		&map[string]string{
-			"method": "updateDeviceCapabilities",
+			"method": "updateWorkloadTargetProfile",
 			"route":  request.Route,
 			"verb":   request.Method,
 		})
 	defer span.End()
 
-	deviceVendorLogger.InfofCtx(pCtx, "V (MargoDeviceVendor): updateDeviceCapabilities, method: %s", request.Method)
+	workloadTargetVendorLogger.InfofCtx(pCtx, "V (MargoWorkloadTargetVendor): updateWorkloadTargetProfile, method: %s", request.Method)
 
-	// Extract targetId from URL parameters
-	targetIdRaw := request.Parameters["__deviceId"]
-	if targetIdRaw == "" {
+	// Extract workloadTargetId from URL parameters
+	workloadTargetIdRaw := request.Parameters["__workloadTargetId"]
+	if workloadTargetIdRaw == "" {
 		return problemResponse(margoStdSbiAPI.NewInvalidRequest(
-			"deviceId path parameter is required",
-			"/api/v1/capabilities/{deviceId}",
+			"workloadTargetId path parameter is required",
+			"/api/v1/profile/{workloadTargetId}",
 		))
 	}
 
-	targetId, err := url.PathUnescape(targetIdRaw)
+	workloadTargetId, err := url.PathUnescape(workloadTargetIdRaw)
 	if err != nil {
-		deviceVendorLogger.ErrorfCtx(pCtx,
-			"V (MargoDeviceVendor): failed updateDeviceCapabilities, failed to parse deviceId from path, method: %s, err: %s",
+		workloadTargetVendorLogger.ErrorfCtx(pCtx,
+			"V (MargoWorkloadTargetVendor): failed updateWorkloadTargetProfile, failed to parse workloadTargetId from path, method: %s, err: %s",
 			request.Method, err.Error())
 		return problemResponse(margoStdSbiAPI.NewInvalidRequest(
-			"deviceId path parameter is malformed",
-			"/api/v1/capabilities/{deviceId}",
+			"workloadTargetId path parameter is malformed",
+			"/api/v1/profile/{workloadTargetId}",
 		))
 	}
 
@@ -153,65 +157,82 @@ func (self *DeviceAgentVendor) updateDeviceCapabilities(request v1alpha2.COARequ
 	// 403 — WFM local policy check
 	if err != nil {
 		return problemResponse(margoStdSbiAPI.NewInvalidRequest(
-			fmt.Sprintf("failed to extract device spiffeId: %s", err.Error()),
-			"/api/v1/capabilities/{deviceId}",
+			fmt.Sprintf("failed to extract workload target spiffeId: %s", err.Error()),
+			"/api/v1/profile/{workloadTargetId}",
 		))
 	}
 
-	if !validDeviceIdPattern.MatchString(targetId) {
+	if !validDeviceIdPattern.MatchString(workloadTargetId) {
 		return problemResponse(margoStdSbiAPI.NewInvalidRequest(
-			fmt.Sprintf("deviceId must follow regex %s as defined in spec", validDeviceIdPattern.String()),
-			"/api/v1/capabilities/{deviceId}",
+			fmt.Sprintf("workloadTargetId must follow regex %s as defined in spec", validDeviceIdPattern.String()),
+			"/api/v1/profile/{workloadTargetId}",
 		))
 	}
 
-	// Parse request body using the correct DeviceCapabilities type
-	var capabilities margoStdSbiAPI.DeviceCapabilitiesManifest
-	if err := json.Unmarshal(request.Body, &capabilities); err != nil {
+	// Parse request body using the correct profile type
+	var profile margoStdSbiAPI.Profile
+	if err := json.Unmarshal(request.Body, &profile); err != nil {
 		return problemResponse(margoStdSbiAPI.NewInvalidRequest(
-			fmt.Sprintf("failed to parse device capabilities: %s", err.Error()),
-			"/api/v1/capabilities/{deviceId}",
+			fmt.Sprintf("failed to parse workload profile: %s", err.Error()),
+			"/api/v1/profile/{workloadTargetId}",
 		))
 	}
 
-	// Validate required fields
-	if capabilities.Properties.Id == "" {
+	if len(profile.Characteristics) == 0 {
+		return problemResponse(margoStdSbiAPI.NewInvalidRequest(
+			"profile characteristics are required",
+			"/api/v1/profile/{workloadTargetId}",
+		))
+	}
+
+	if err := validateProfileCharacteristics(profile); err != nil {
 		return problemResponse(margoStdSbiAPI.NewSemanticError(
 			"Request body includes a semantic error.",
-			fmt.Sprintf("/api/v1/capabilities/%s", targetId),
+			fmt.Sprintf("/api/v1/profile/%s", workloadTargetId),
 			margoStdSbiAPI.FieldError{
-				Field:   "properties.id",
-				Message: "device ID in properties is required",
+				Field:   "characteristics",
+				Message: err.Error(),
 			},
 		))
 	}
 
-	if capabilities.Properties.Id != targetId {
-		return problemResponse(margoStdSbiAPI.NewSemanticError(
-			"Request body includes a semantic error.",
-			fmt.Sprintf("/api/v1/capabilities/%s", targetId),
-			margoStdSbiAPI.FieldError{
-				Field:   "properties.id",
-				Message: fmt.Sprintf("device ID mismatch: path=%q body=%q", targetId, capabilities.Properties.Id),
-			},
-		))
-	}
-
-	// Call DeviceManager to update capabilities
-	// deviceid is same as id in properties. Related spiffeId is stored in deviceIdentityMetadata database.
-	err = self.DeviceManager.UpdateDeviceCapabilities(pCtx, targetSpiffeId, targetId, capabilities)
+	// Call DeviceManager to update workload target profile
+	// Related spiffeId is stored in deviceIdentityMetadata database.
+	err = self.DeviceManager.UpdateWorkloadTargetProfile(pCtx, targetSpiffeId, workloadTargetId, profile)
 	if err != nil {
 		return problemResponse(margoStdSbiAPI.NewInternalError(
-			fmt.Sprintf("failed to update device capabilities: %s", err.Error()),
-			fmt.Sprintf("/api/v1/capabilities/%s", targetId),
+			fmt.Sprintf("failed to update workload target profile: %s", err.Error()),
+			fmt.Sprintf("/api/v1/profile/{workloadTargetId} %s", workloadTargetId),
 		))
 	}
 
 	return v1alpha2.COAResponse{
 		State:       v1alpha2.Created,
-		Body:        []byte(`{"message": "Device capabilities updated successfully"}`),
+		Body:        []byte(`{"message": "workload target profile updated successfully"}`),
 		ContentType: "application/json",
 	}
+}
+
+func validateProfileCharacteristics(profile margoStdSbiAPI.Profile) error {
+	// List of characteristic entries composing the workload target's profile.
+	// Each key MUST occur at most once in the array.
+	characteristicKeys := make(map[string]struct{}, len(profile.Characteristics))
+	for i, characteristic := range profile.Characteristics {
+		key := strings.TrimSpace(characteristic.Key)
+		if _, exists := characteristicKeys[key]; exists {
+			return fmt.Errorf("duplicate characteristic key %q", key)
+		}
+		characteristicKeys[key] = struct{}{}
+
+		if characteristic.Properties != nil {
+			// Properties may be any JSON value, so only verify that the value is JSON-encodable.
+			if _, err := json.Marshal(characteristic.Properties); err != nil {
+				return fmt.Errorf("characteristics[%d].properties is not a valid JSON value: %w", i, err)
+			}
+		}
+	}
+
+	return nil
 }
 
 func (self *DeviceAgentVendor) onDeploymentStatusUpdate(request v1alpha2.COARequest) v1alpha2.COAResponse {
@@ -224,10 +245,10 @@ func (self *DeviceAgentVendor) onDeploymentStatusUpdate(request v1alpha2.COARequ
 		})
 	defer span.End()
 
-	deviceClientId, err := ExtractPeerSpiffeID(request)
+	workloadTargetSpiffeID, err := ExtractPeerSpiffeID(request)
 	if err != nil {
 		return problemResponse(margoStdSbiAPI.NewInvalidRequest(
-			fmt.Sprintf("failed to extract device spiffeId: %s", err.Error()),
+			fmt.Sprintf("failed to extract workloadTarget spiffeId: %s", err.Error()),
 			"/api/v1/deployments/{deploymentId}/status",
 		))
 	}
@@ -261,19 +282,19 @@ func (self *DeviceAgentVendor) onDeploymentStatusUpdate(request v1alpha2.COARequ
 		))
 	}
 
-	// deviceClientId is the SPIFFE ID of the device making the request.
-	targetID, err := self.retrieveTargetIdFromSpiffeId(pCtx, deviceClientId)
+	// workloadTargetSpiffeID is the SPIFFE ID of the workloadTarget making the request.
+	targetID, err := self.extractWorkloadTargetIdFromSpiffeId(pCtx, workloadTargetSpiffeID)
 	if err != nil {
 		return problemResponse(margoStdSbiAPI.NewInternalError(
 			err.Error(),
 			fmt.Sprintf("/api/v1/deployments/%s/status", deploymentId),
 		))
 	}
-	if statusReq.DeviceId != nil && *statusReq.DeviceId != "" {
-		targetID = *statusReq.DeviceId
+	if statusReq.WorkloadTargetId != "" {
+		targetID = statusReq.WorkloadTargetId
 	}
 
-	if err := self.DeviceManager.OnDeploymentStatus(pCtx, deviceClientId, targetID, deploymentId, string(statusReq.Status.State), uint64(statusReq.AdoptedManifestVersion)); err != nil {
+	if err := self.DeviceManager.OnDeploymentStatus(pCtx, workloadTargetSpiffeID, targetID, deploymentId, string(statusReq.Status.State), uint64(statusReq.AdoptedManifestVersion)); err != nil {
 		return problemResponse(margoStdSbiAPI.NewInternalError(
 			fmt.Sprintf("failed to update deployment status: %s", err.Error()),
 			fmt.Sprintf("/api/v1/deployments/%s/status", deploymentId),
@@ -302,7 +323,7 @@ func (self *DeviceAgentVendor) getDesiredManifest(request v1alpha2.COARequest) v
 		))
 	}
 
-	deviceVendorLogger.InfofCtx(pCtx, "V (MargoDeviceVendor): getDesiredManifest, parsedHeaders, method: sign(%v)", headers)
+	deviceVendorLogger.InfofCtx(pCtx, "V (MargoDeviceVendor): getDesiredManifest, parsedHeaders, method: sign(%v) ", headers)
 
 	if accept := headers["accept"]; accept != "application/vnd.margo.manifest.v1+json" {
 		return problemResponse(margoStdSbiAPI.NewServerCannotGenerateResponse(
@@ -311,22 +332,22 @@ func (self *DeviceAgentVendor) getDesiredManifest(request v1alpha2.COARequest) v
 		))
 	}
 
-	deviceClientId, err := ExtractPeerSpiffeID(request)
+	workloadTargetSpiffeID, err := ExtractPeerSpiffeID(request)
 	if err != nil {
 		return problemResponse(margoStdSbiAPI.NewInternalError(
-			"failed to extract device spiffeId",
+			"failed to extract workloadTarget spiffeId",
 			"/api/v1/deployments",
 		))
 	}
 
-	deviceVendorLogger.InfofCtx(pCtx, "Processing request for deviceClientId: %s", deviceClientId)
+	deviceVendorLogger.InfofCtx(pCtx, "Processing request for workloadTargetSpiffeID: %s", workloadTargetSpiffeID)
 
 	// Fix: Use lowercase header key
 	digest := headers["if-none-match"]
 	deviceVendorLogger.DebugfCtx(pCtx, "If-None-Match digest: %s", digest)
 
-	// deviceClientId is the SPIFFE ID of the device making the request.
-	targetDeviceID, err := self.retrieveTargetIdFromSpiffeId(pCtx, deviceClientId)
+	// workloadTargetSpiffeID is the SPIFFE ID of the workload making the request.
+	workloadTargetID, err := self.extractWorkloadTargetIdFromSpiffeId(pCtx, workloadTargetSpiffeID)
 	if err != nil {
 		return problemResponse(margoStdSbiAPI.NewInternalError(
 			err.Error(),
@@ -334,7 +355,7 @@ func (self *DeviceAgentVendor) getDesiredManifest(request v1alpha2.COARequest) v
 		))
 	}
 
-	shouldReplaceBundle, _, manifest, etag, err := self.DeviceManager.ShouldReplaceBundle(pCtx, targetDeviceID, &digest)
+	shouldReplaceBundle, _, manifest, etag, err := self.DeviceManager.ShouldReplaceBundle(pCtx, workloadTargetID, &digest)
 	if err != nil {
 		return problemResponse(margoStdSbiAPI.NewInternalError(
 			fmt.Sprintf("failed to get desired states: %s", err.Error()),
@@ -343,7 +364,7 @@ func (self *DeviceAgentVendor) getDesiredManifest(request v1alpha2.COARequest) v
 	}
 
 	if manifest == nil {
-		deviceVendorLogger.ErrorfCtx(pCtx, "Manifest is nil for device %s", targetDeviceID)
+		deviceVendorLogger.ErrorfCtx(pCtx, "Manifest is nil for workloadTarget %s", workloadTargetID)
 		return problemResponse(margoStdSbiAPI.NewInternalError(
 			"manifest is nil",
 			"/api/v1/deployments",
@@ -359,8 +380,8 @@ func (self *DeviceAgentVendor) getDesiredManifest(request v1alpha2.COARequest) v
 			"/api/v1/deployments"))
 	}
 
-	deviceVendorLogger.InfofCtx(pCtx, "Returning manifest for device %s - Version: %d, ETag: %s",
-		targetDeviceID, manifestVersionInt, etag)
+	deviceVendorLogger.InfofCtx(pCtx, "Returning manifest for workloadTarget %s - Version: %d, ETag: %s",
+		workloadTargetID, manifestVersionInt, etag)
 
 	// Set headers directly in fasthttp context
 	if fhCtx, ok := request.Context.Value(v1alpha2.COAFastHTTPContextKey).(*fasthttp.RequestCtx); ok {
@@ -376,7 +397,7 @@ func (self *DeviceAgentVendor) getDesiredManifest(request v1alpha2.COARequest) v
 
 	// Check if client already has this manifest (digest matches)
 	if !shouldReplaceBundle {
-		deviceVendorLogger.InfofCtx(pCtx, "Bundle not modified for device %s, returning 304 - ETag: %s", targetDeviceID, etag)
+		deviceVendorLogger.InfofCtx(pCtx, "Bundle not modified for workloadTarget %s, returning 304 - ETag: %s", workloadTargetID, etag)
 
 		// Return NotModified state - COA framework will convert to HTTP 304
 		response := v1alpha2.COAResponse{
@@ -391,7 +412,7 @@ func (self *DeviceAgentVendor) getDesiredManifest(request v1alpha2.COARequest) v
 		return response
 	}
 
-	deviceVendorLogger.InfofCtx(pCtx, "Returning new manifest for device %s - ETag: %s", targetDeviceID, etag)
+	deviceVendorLogger.InfofCtx(pCtx, "Returning new manifest for workloadTarget %s - ETag: %s", workloadTargetID, etag)
 
 	return v1alpha2.COAResponse{
 		State:       v1alpha2.OK,
@@ -436,16 +457,16 @@ func (self *DeviceAgentVendor) downloadBundle(request v1alpha2.COARequest) v1alp
 		}
 	}
 
-	deviceClientId, err := ExtractPeerSpiffeID(request)
+	workloadTargetSpiffeID, err := ExtractPeerSpiffeID(request)
 	if err != nil {
 		return problemResponse(margoStdSbiAPI.NewInvalidRequest(
-			fmt.Sprintf("failed to extract device spiffeId: %s", err.Error()),
+			fmt.Sprintf("failed to extract workloadTarget spiffeId: %s", err.Error()),
 			"/api/v1/bundles/{digest}",
 		))
 	}
 
-	// deviceClientId is the SPIFFE ID of the device making the request.
-	targetDeviceID, err := self.retrieveTargetIdFromSpiffeId(pCtx, deviceClientId)
+	// workloadTargetSpiffeID is the SPIFFE ID of the workloadTarget making the request.
+	workloadTargetID, err := self.extractWorkloadTargetIdFromSpiffeId(pCtx, workloadTargetSpiffeID)
 	if err != nil {
 		return problemResponse(margoStdSbiAPI.NewInternalError(
 			err.Error(),
@@ -466,7 +487,7 @@ func (self *DeviceAgentVendor) downloadBundle(request v1alpha2.COARequest) v1alp
 	clientETag := headers["if-none-match"]
 
 	// Get bundle from database
-	path, manifest, err := self.DeviceManager.GetBundle(pCtx, targetDeviceID, &requestedDigest)
+	path, manifest, err := self.DeviceManager.GetBundle(pCtx, workloadTargetID, &requestedDigest)
 	if err != nil {
 		return problemResponse(margoStdSbiAPI.NewInvalidBundle(
 			fmt.Sprintf("bundle not found for digest %s", requestedDigest),
@@ -490,8 +511,8 @@ func (self *DeviceAgentVendor) downloadBundle(request v1alpha2.COARequest) v1alp
 
 		if clientETag != "" && clientETagClean == serverETagClean {
 			deviceVendorLogger.InfofCtx(pCtx,
-				"Bundle not modified for device %s (304) - ETag: %s",
-				targetDeviceID, serverETag)
+				"Bundle not modified for workloadTarget %s (304) - ETag: %s",
+				workloadTargetID, serverETag)
 
 			// Return 304 Not Modified
 			return v1alpha2.COAResponse{
@@ -517,8 +538,8 @@ func (self *DeviceAgentVendor) downloadBundle(request v1alpha2.COARequest) v1alp
 
 	if actualDigest != requestedDigest {
 		deviceVendorLogger.ErrorfCtx(pCtx,
-			"Bundle digest mismatch for device %s: requested=%s, actual=%s",
-			targetDeviceID, requestedDigest, actualDigest)
+			"Bundle digest mismatch for workloadTarget %s: requested=%s, actual=%s",
+			workloadTargetID, requestedDigest, actualDigest)
 
 		// Per spec: "If the server cannot produce content whose digest matches this value
 		// it MUST return 404 Not Found"
@@ -529,8 +550,8 @@ func (self *DeviceAgentVendor) downloadBundle(request v1alpha2.COARequest) v1alp
 	}
 
 	deviceVendorLogger.InfofCtx(pCtx,
-		"Serving bundle for device %s with verified digest %s (%d bytes)",
-		targetDeviceID, actualDigest, len(bundleData))
+		"Serving bundle for workloadTarget %s with verified digest %s (%d bytes)",
+		workloadTargetID, actualDigest, len(bundleData))
 
 	// Set headers directly in fasthttp context
 	setFastHTTPResponseHeaders(request.Context, "application/vnd.margo.bundle.v1+tar+gzip", actualDigest)
@@ -572,8 +593,8 @@ func (self *DeviceAgentVendor) downloadDeployment(request v1alpha2.COARequest) v
 		))
 	}
 
-	// AFTER — no deviceId needed (deploymentId is sufficient to look up deployment)
-	// remove deviceClientId entirely
+	// AFTER — no workloadTargetID needed (deploymentId is sufficient to look up deployment)
+	// remove workloadTargetSpiffeID entirely
 
 	deploymentId := request.Parameters["__deploymentId"]
 	if deploymentId == "" {
@@ -751,15 +772,15 @@ func ExtractPeerSpiffeID(request v1alpha2.COARequest) (string, error) {
 // Retrieves a target ID mapped to a SPIFFE ID.
 // Temporary implementation: assumes a 1:1 SPIFFE-to-target mapping.
 // This is not sufficient for full gateway/sub-device compliance.
-func (self *DeviceAgentVendor) retrieveTargetIdFromSpiffeId(ctx context.Context, tsid string) (string, error) {
-	// deviceClientId is the SPIFFE ID of the device making the request.
-	deviceIdentity, err := self.DeviceManager.Database.GetDeviceIdentity(ctx, tsid)
+func (self *DeviceAgentVendor) extractWorkloadTargetIdFromSpiffeId(ctx context.Context, workloadTargetSpiffeID string) (string, error) {
+	// workloadTargetSpiffeID is the SPIFFE ID of the workloadTarget making the request.
+	workloadTargetIdentity, err := self.DeviceManager.Database.GetWorkloadTargetIdentity(ctx, workloadTargetSpiffeID)
 	if err != nil {
-		return "", fmt.Errorf("failed to get device identity: %s", err.Error())
+		return "", fmt.Errorf("failed to get workloadTarget identity: %s", err.Error())
 	}
 
-	if len(deviceIdentity.TargetIds) == 0 {
-		return "", fmt.Errorf("device identity has no target IDs for device %s", tsid)
+	if len(workloadTargetIdentity.TargetIds) == 0 {
+		return "", fmt.Errorf("workloadTargetIdentity has no target IDs for workloadTarget %s", workloadTargetSpiffeID)
 	}
-	return deviceIdentity.TargetIds[0], nil
+	return workloadTargetIdentity.TargetIds[0], nil
 }

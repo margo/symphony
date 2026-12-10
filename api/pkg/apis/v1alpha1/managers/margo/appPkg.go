@@ -509,7 +509,7 @@ func (s *AppPkgManager) processOciRepositoryWithStateTracking(
 		packageId,
 	)
 	if err := s.validateApplicationDescription(appDesc); err != nil {
-		appPkgLogger.Error("Application description validation failed",
+		appPkgLogger.Error("Application description validation failed ",
 			"packageId", packageId,
 			"appId", appDesc.Id,
 			"error", err)
@@ -628,7 +628,7 @@ func (s *AppPkgManager) parseApplicationDescription(
 		}
 	}
 
-	appPkgLogger.Debug("Found application description file",
+	appPkgLogger.Debug("Found application description file ",
 		"descriptionFile", descriptionFile)
 
 	// Read and parse YAML file
@@ -774,8 +774,8 @@ func (s *AppPkgManager) validateApplicationDescription(
 
 	// Validate deployment profiles
 	for i, profile := range appDesc.DeploymentProfiles {
-		if profile.Type == "" {
-			return fmt.Errorf("deployment profile %d: type is required", i)
+		if profile.Key == "" {
+			return fmt.Errorf("deployment profile %d: key is required", i)
 		}
 		if len(profile.Components) == 0 {
 			return fmt.Errorf(
@@ -784,7 +784,7 @@ func (s *AppPkgManager) validateApplicationDescription(
 			)
 		}
 
-		if profile.Type == margoNonStdAPI.AppDeploymentProfileTypeHelm {
+		if profile.Key == DeploymentProfileKeyHelm {
 			for j, component := range profile.Components {
 				helmComp, _ := component.AsApplicationDeploymentProfileComponent()
 				if helmComp.Name == "" {
@@ -796,7 +796,7 @@ func (s *AppPkgManager) validateApplicationDescription(
 				}
 			}
 		}
-		if profile.Type == margoNonStdAPI.AppDeploymentProfileTypeCompose {
+		if profile.Key == DeploymentProfileKeyCompose {
 			for j, component := range profile.Components {
 				composeComp, _ := component.AsApplicationDeploymentProfileComponent()
 				if composeComp.Name == "" {
