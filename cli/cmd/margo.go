@@ -7,6 +7,7 @@ import (
 	"strings"
 	"time"
 
+	"github.com/eclipse-symphony/symphony/api/pkg/apis/v1alpha1/managers/margo"
 	"github.com/eclipse-symphony/symphony/cli/utils"
 	"github.com/ghodss/yaml"
 	"github.com/jedib0t/go-pretty/v6/table"
@@ -563,43 +564,26 @@ func displayDevicesTable(resp nbi.DeviceListResp, eligibilityMarker bool) {
 	t.SetOutputMirror(os.Stdout)
 
 	tr := table.Row{
-		"ID", "Client SpiffeId", "Capabilities", "Deployment Type", "State", "CreatedAt",
+		"Workload target ID", "Client SpiffeId", "Characteristics", "Deployment Type", "State", "CreatedAt",
 	}
-
 	if eligibilityMarker {
 		tr = append(tr, "Eligible")
 	}
-
-	// Set headers
 	t.AppendHeader(tr)
 
-	// Add data rows
 	for _, device := range resp.Items {
 		if device.Id == nil || *device.Id == "" {
 			continue
 		}
 
-		var deploymentTypes interface{}
-		deploymentTypes = []string{}
-		capMap, exists := device.Spec.Capabilities.(map[string]interface{})
-		if exists {
-			properties, exists := capMap["properties"].(map[string]interface{})
-			if exists {
-				deploymentTypes, exists = properties["supportedDeploymentTypes"]
-				if !exists {
-					deploymentTypes = []string{}
-				}
-			}
-		}
+		deploymentType := extractDeploymentTypesFromProfile(device.Spec.Profile)
+		char := device.Spec.Profile.Characteristics
 
-		deploymentTypeStr := strings.Trim(fmt.Sprint(deploymentTypes), "[]")
-
-		cap, _ := json.Marshal(device.Spec.Capabilities)
 		row := table.Row{
-			*device.Id, // deliberately not truncating device Id
+			*device.Id,
 			extractLastPartOfTargetSpiffeId(*device.SpiffeIdentity),
-			truncateString(string(cap), 28),
-			deploymentTypeStr,
+			char,
+			deploymentType,
 			string(device.State.Onboard),
 			formatTime(*device.Metadata.CreationTimestamp),
 		}
@@ -609,24 +593,53 @@ func displayDevicesTable(resp nbi.DeviceListResp, eligibilityMarker bool) {
 		t.AppendRow(row)
 	}
 
-	// Add footer with pagination
 	t.AppendFooter(table.Row{
-		"", "", "",
+		"", "", "", "",
 		fmt.Sprintf("Page %d/%d", 1, 1),
-		fmt.Sprintf("Total: %d", 1), // resp.Metadata.TotalItems),
+		fmt.Sprintf("Total: %d", len(resp.Items)),
 	})
 
-	// Configure column settings
 	t.SetColumnConfigs([]table.ColumnConfig{
-		{Number: 1, WidthMax: 70}, // ID
+		{Number: 1, WidthMax: 70}, // workloadtarget ID
 		{Number: 2, WidthMax: 70}, // Client SpiffeId
-		{Number: 3, WidthMax: 28}, // Capabilities
+		{Number: 3, WidthMax: 28}, // Characteristics
 		{Number: 4, WidthMax: 28}, // Deployment Type
 		{Number: 5, WidthMax: 12}, // State
 		{Number: 6, WidthMax: 16}, // CreatedAt
 	})
 
 	t.Render()
+}
+
+// extractDeploymentTypesFromProfile extracts deployment types from DeviceProfile characteristics.
+// Matches characteristic keys against known deployment profile keys:
+//   - "margo.org/deployment/helm"    → "helm"
+//   - "margo.org/deployment/compose" → "compose"
+func extractDeploymentTypesFromProfile(profile nbi.DeviceProfile) string {
+
+	var types []string
+	seen := make(map[string]struct{})
+
+	for _, char := range profile.Characteristics {
+		var label string
+		switch char.Key {
+		case margo.DeploymentProfileKeyHelm:
+			label = margo.DeploymentProfileKeyHelm
+		case margo.DeploymentProfileKeyCompose:
+			label = margo.DeploymentProfileKeyCompose
+		default:
+			continue
+		}
+		if _, exists := seen[label]; !exists {
+			seen[label] = struct{}{}
+			types = append(types, label)
+		}
+	}
+
+	if len(types) == 0 {
+		return "unknown"
+	}
+	return strings.Join(types, ", ")
 }
 
 func displayAppPackagesTable(resp nbi.ApplicationPackageListResp) {
@@ -693,15 +706,15 @@ func displayDeploymentsTable(resp nbi.ApplicationDeploymentListResp) {
 
 	// Set headers
 	t.AppendHeader(table.Row{
-		"ID", "Name", "Pkg", "Device", "Op", "RunningState", "Updated",
+		"Deployment ID", "Name", "Pkg", "Workload Target Id", "Op", "RunningState", "Updated",
 	})
 
 	// Add data rows
 	for _, dep := range resp.Items {
 		// Add nil checks to prevent panic
-		var deviceId string
+		var WorkloadTargetId string
 		if dep.Spec.DeviceRef != nil && dep.Spec.DeviceRef.Id != nil {
-			deviceId = *dep.Spec.DeviceRef.Id
+			WorkloadTargetId = *dep.Spec.DeviceRef.Id
 		}
 
 		var deploymentId string
@@ -729,7 +742,7 @@ func displayDeploymentsTable(resp nbi.ApplicationDeploymentListResp) {
 			truncateString(deploymentId, 48),
 			truncateString(dep.Metadata.Name, 10),
 			truncateString(dep.Spec.AppPackageRef.Id, 10),
-			deviceId,
+			WorkloadTargetId,
 			operation,
 			state,
 			formatTime(lastUpdate),
@@ -746,10 +759,10 @@ func displayDeploymentsTable(resp nbi.ApplicationDeploymentListResp) {
 
 	// Configure column settings
 	t.SetColumnConfigs([]table.ColumnConfig{
-		{Number: 1, WidthMax: 48}, // ID
+		{Number: 1, WidthMax: 48}, // DeploymentID
 		{Number: 2, WidthMax: 25}, // Name
 		{Number: 3, WidthMax: 35}, // Pkg
-		{Number: 4, WidthMax: 35}, // Device
+		{Number: 4, WidthMax: 35}, // WorkloadTargetId
 		{Number: 5, WidthMax: 12}, // Op
 		{Number: 6, WidthMax: 12}, // RunningState
 		{Number: 7, WidthMax: 16}, // Updated
