@@ -225,13 +225,13 @@ func (t *MargoTransformer) convertDeploymentProfilesToComponents(
 			var symphonyComponent model.ComponentSpec
 			var err error
 
-			switch profile.Type {
-			case margoNonStdAPI.AppDeploymentProfileTypeHelm:
+			switch profile.Key {
+			case DeploymentProfileKeyHelm:
 				symphonyComponent, err = t.convertHelmComponent(component, profile, parameters)
-			case margoNonStdAPI.AppDeploymentProfileTypeCompose:
+			case DeploymentProfileKeyCompose:
 				symphonyComponent, err = t.convertComposeComponent(component, profile, parameters)
 			default:
-				return nil, fmt.Errorf("unsupported profile type: %s", profile.Type)
+				return nil, fmt.Errorf("unsupported profile type: %s", profile.Key)
 			}
 
 			if err != nil {
@@ -483,12 +483,17 @@ func (t *MargoTransformer) convertConfigurationSchema(
 }
 
 // ConvertDeploymentProfile converts the deployment profile cleanly
-func (t *MargoTransformer) ConvertDeploymentProfile(profile margoNonStdAPI.DeploymentExecutionProfile) sbi.AppDeploymentProfile {
-	return sbi.AppDeploymentProfile{
-		Type:              sbi.AppDeploymentProfileType(profile.Type),
-		Components:        t.convertComponents(profile.Components),
-		DeviceConstraints: t.convertDeviceConstraints(profile.DeviceConstraints),
+func (t *MargoTransformer) ConvertDeploymentProfile(profile margoNonStdAPI.DeploymentExecutionProfile) (sbi.AppDeploymentProfile, error) {
+	pc, err := t.convertPlacementConstraints(profile.PlacementConstraints)
+	if err != nil {
+		return sbi.AppDeploymentProfile{}, fmt.Errorf("failed to convert nbi placement constraints to sbi placement constraints: %w", err)
 	}
+	deploymentProfile := sbi.AppDeploymentProfile{
+		Components:           t.convertComponents(profile.Components),
+		Key:                  profile.Key,
+		PlacementConstraints: pc,
+	}
+	return deploymentProfile, nil
 }
 
 // convertComponents converts deployment profile components
@@ -500,17 +505,27 @@ func (t *MargoTransformer) convertComponents(components []margoNonStdAPI.Deploym
 	return result
 }
 
-func (t *MargoTransformer) convertDeviceConstraints(dc *margoNonStdAPI.DeviceConstraints) *sbi.DeviceConstraints {
-	// device constraints are not a required parameter, if not present, omit it.
-	if dc == nil {
-		return nil
+func (t *MargoTransformer) convertPlacementConstraints(pc *[]margoNonStdAPI.PlacementConstraints) (*[]sbi.PlacementConstraints, error) {
+	// placement constraints are not a required parameter, if not present, omit it.
+	if pc == nil {
+		return nil, nil
 	}
 
-	result := sbi.DeviceConstraints{}
-	// TODO: do not supress errors
-	rawDc, _ := json.Marshal(*dc)
-	json.Unmarshal(rawDc, &result)
-	return &result
+	placementConstraints := make([]sbi.PlacementConstraints, len(*pc))
+
+	for i, constraint := range *pc {
+		rawJson, err := json.Marshal(constraint)
+		if err != nil {
+			return nil, fmt.Errorf("failed to marshal nbi placement constraints: %w", err)
+		}
+		var sbiPlacementConstraint sbi.PlacementConstraints
+		err = json.Unmarshal(rawJson, &sbiPlacementConstraint)
+		if err != nil {
+			return nil, fmt.Errorf("failed to unmarshal into sbi placement constraints: %w", err)
+		}
+		placementConstraints[i] = sbiPlacementConstraint
+	}
+	return &placementConstraints, nil
 }
 
 // convertComponent converts a single component
@@ -552,20 +567,20 @@ func (t *MargoTransformer) selectBoolPtr(preferred, fallback *bool) *bool {
 
 // MergeWithAppPackage handles profile merging with cleaner logic
 func (t *MargoTransformer) MergeWithAppPackage(req *margoNonStdAPI.ApplicationDeploymentManifestResp, appPkg ApplicationPackage) error {
-	targetProfile := t.findMatchingProfileInApp(req.Spec.DeploymentProfile.Type, appPkg.Description.DeploymentProfiles)
+	targetProfile := t.findMatchingProfileInApp(req.Spec.DeploymentProfile.Key, appPkg.Description.DeploymentProfiles)
 	if targetProfile == nil {
 		return nil // No matching profile found, continue without merging
 	}
 
-	// as device constraints are not a required field
-	if targetProfile.DeviceConstraints != nil {
-		req.Spec.DeploymentProfile.DeviceConstraints = targetProfile.DeviceConstraints
+	// as placement constraints are not a required field
+	if targetProfile.PlacementConstraints != nil {
+		req.Spec.DeploymentProfile.PlacementConstraints = targetProfile.PlacementConstraints
 	}
 
 	appComponents := t.buildComponentMap(*targetProfile)
 
 	for i := range req.Spec.DeploymentProfile.Components {
-		if err := t.mergeComponent(&req.Spec.DeploymentProfile.Components[i], appComponents, targetProfile.Type); err != nil {
+		if err := t.mergeComponent(&req.Spec.DeploymentProfile.Components[i], appComponents, targetProfile.Key); err != nil {
 			deploymentLogger.Warn("Failed to merge component", "index", i, "error", err)
 			return err
 		}
@@ -620,9 +635,9 @@ func (t *MargoTransformer) mergeParameters(overrides *margoNonStdAPI.DeploymentP
 }
 
 // findMatchingProfileInApp finds the deployment profile that matches the request
-func (t *MargoTransformer) findMatchingProfileInApp(reqType margoNonStdAPI.DeploymentExecutionProfileType, profiles []margoNonStdAPI.AppDeploymentProfile) *margoNonStdAPI.AppDeploymentProfile {
+func (t *MargoTransformer) findMatchingProfileInApp(reqKey string, profiles []margoNonStdAPI.AppDeploymentProfile) *margoNonStdAPI.AppDeploymentProfile {
 	for _, profile := range profiles {
-		if profile.Type == margoNonStdAPI.AppDeploymentProfileType(reqType) {
+		if profile.Key == reqKey {
 			return &profile
 		}
 	}
@@ -633,12 +648,12 @@ func (t *MargoTransformer) findMatchingProfileInApp(reqType margoNonStdAPI.Deplo
 func (t *MargoTransformer) buildComponentMap(profile margoNonStdAPI.AppDeploymentProfile) map[string]interface{} {
 	components := make(map[string]interface{})
 	for _, component := range profile.Components {
-		switch profile.Type {
-		case margoNonStdAPI.AppDeploymentProfileTypeHelm:
+		switch profile.Key {
+		case DeploymentProfileKeyHelm:
 			if helmComp, err := component.AsApplicationDeploymentProfileComponent(); err == nil {
 				components[helmComp.Name] = helmComp
 			}
-		case margoNonStdAPI.AppDeploymentProfileTypeCompose:
+		case DeploymentProfileKeyCompose:
 			if composeComp, err := component.AsApplicationDeploymentProfileComponent(); err == nil {
 				components[composeComp.Name] = composeComp
 			}
@@ -647,14 +662,18 @@ func (t *MargoTransformer) buildComponentMap(profile margoNonStdAPI.AppDeploymen
 	return components
 }
 
-func (t *MargoTransformer) mergeComponent(reqComponent *margoNonStdAPI.DeploymentExecutionProfile_Components_Item, appComponents map[string]interface{}, profileType margoNonStdAPI.AppDeploymentProfileType) error {
-	switch profileType {
-	case margoNonStdAPI.AppDeploymentProfileTypeHelm:
+func (t *MargoTransformer) mergeComponent(
+	reqComponent *margoNonStdAPI.DeploymentExecutionProfile_Components_Item,
+	appComponents map[string]interface{},
+	profileKey string,
+) error {
+	switch profileKey {
+	case DeploymentProfileKeyHelm:
 		return t.mergeHelmComponent(reqComponent, appComponents)
-	case margoNonStdAPI.AppDeploymentProfileTypeCompose:
+	case DeploymentProfileKeyCompose:
 		return t.mergeComposeComponent(reqComponent, appComponents)
 	default:
-		return fmt.Errorf("unsupported profile type: %s", profileType)
+		return fmt.Errorf("unsupported profile key: %s", profileKey)
 	}
 }
 
