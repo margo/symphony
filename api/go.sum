@@ -298,6 +298,10 @@ github.com/margo/sandbox v1.0.0-rc.3.2.0.20261210074316-99025d82a5d5 h1:0tr4DUs1
 github.com/margo/sandbox v1.0.0-rc.3.2.0.20261210074316-99025d82a5d5/go.mod h1:J6KPS3dJlCVGWHsqmVqfmzZ9JzfOw5/t+rWWARLNlw0=
 github.com/margo/sandbox v1.0.0-rc.3.2.0.20261210092811-d24c252cd058 h1:CsI7PG1Weiz+vvWg+0mIu8YLhwqPBateFCU0oQxNTxE=
 github.com/margo/sandbox v1.0.0-rc.3.2.0.20261210092811-d24c252cd058/go.mod h1:J6KPS3dJlCVGWHsqmVqfmzZ9JzfOw5/t+rWWARLNlw0=
+github.com/margo/sandbox v1.0.0-rc.3.2.0.20261211061815-45a625789bc4 h1:uU5FrfjyzY1kYSgDNHvL5pb+Ltu7wLOo3jnSn8JXhj8=
+github.com/margo/sandbox v1.0.0-rc.3.2.0.20261211061815-45a625789bc4/go.mod h1:J6KPS3dJlCVGWHsqmVqfmzZ9JzfOw5/t+rWWARLNlw0=
+github.com/margo/sandbox v1.0.0-rc.3.2.0.20261211072535-ee78be58c0f6 h1:WHKNiQwDIImXuYT6R12eQbxaWb8KV2yKqeoK44t9qM4=
+github.com/margo/sandbox v1.0.0-rc.3.2.0.20261211072535-ee78be58c0f6/go.mod h1:J6KPS3dJlCVGWHsqmVqfmzZ9JzfOw5/t+rWWARLNlw0=
 github.com/matryer/is v1.3.0 h1:9qiso3jaJrOe6qBRJRBt2Ldht05qDiFP9le0JOIhRSI=
 github.com/matryer/is v1.3.0/go.mod h1:2fLPjFQM9rhQ15aVEtbuwhJinnOqrmgXPNdZsdwlWXA=
 github.com/mattn/go-colorable v0.1.2/go.mod h1:U0ppj6V5qS13XJ6of8GYAs25YV2eR4EVcfRqFIhoBtE=
