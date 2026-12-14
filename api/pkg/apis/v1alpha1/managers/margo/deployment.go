@@ -152,11 +152,23 @@ func (s *DeploymentManager) deleteObjectFromCache(topic string, event v1alpha2.E
 
 // CreateDeployment handles the deployment of an application deployment.
 func (s *DeploymentManager) CreateDeployment(ctx context.Context, req margoNonStdAPI.ApplicationDeploymentManifestRequest, appPkg ApplicationPackage) (*margoNonStdAPI.ApplicationDeploymentManifestResp, error) {
-	deploymentLogger.InfofCtx(ctx, "CreateDeployment: Starting deployment process for '%s'", req.Metadata.Name)
+	
+    if appPkg.Description == nil || appPkg.Description.Id == nil {
+		deploymentLogger.ErrorfCtx(ctx, "CreateDeployment: application package has no valid description")
+		return nil, fmt.Errorf("application package is not ready for deployment: missing application description")
+	}
 
 	if req.Metadata.Name == "" {
 		return nil, fmt.Errorf("deployment name is required")
 	}
+
+	deploymentLogger.InfofCtx(ctx, "CreateDeployment: packageId=%s appId=%s appName=%s version=%s",
+		*appPkg.Package.Id,
+		*appPkg.Description.Id,
+		appPkg.Description.Metadata.Name,
+		appPkg.Description.Metadata.Version)
+
+    deploymentLogger.InfofCtx(ctx, "CreateDeployment: Starting deployment process for '%s'", req.Metadata.Name)
 
 	// Create deployment response with clean builder
 	deployment := s.buildInitialDeployment(req)
