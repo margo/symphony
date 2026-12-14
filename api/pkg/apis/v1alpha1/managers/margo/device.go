@@ -240,7 +240,7 @@ func (s *DeviceManager) OnDeploymentStatus(ctx context.Context, deviceClientId, 
 		return fmt.Errorf("deviceClientId, deploymentId, targetID, and status are required")
 	}
 
-	deviceLogger.InfoCtx(ctx, "OnDeploymentStatus: Received status update - device: %s, targetID: %s, deployment: %s, state: %s, adoptedManifestVersion: %d",
+	deviceLogger.InfofCtx(ctx, "OnDeploymentStatus: Received status update - device: %s, targetID: %s, deployment: %s, state: %s, adoptedManifestVersion: %d",
 		deviceClientId, targetID, deploymentId, state, adoptedManifestVersion)
 
 	// Get deployment
@@ -372,7 +372,7 @@ func (dm *DeviceManager) ListWorkloadTargets(ctx context.Context) (margoNonStdAP
 			},
 		})
 	}
-	deviceLogger.DebugfCtx(ctx, "Devices: ", len(devices.Items))
+	deviceLogger.DebugfCtx(ctx, "Devices count: %d", len(devices.Items))
 	return devices, nil
 }
 
