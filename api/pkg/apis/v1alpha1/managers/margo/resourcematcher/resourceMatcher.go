@@ -5,7 +5,6 @@ import (
 	"fmt"
 
 	margoNonStdAPI "github.com/margo/sandbox/non-standard/generatedCode/wfm/nbi"
-	constraintsCommon "github.com/margo/sandbox/shared-lib/constraints/common"
 	"github.com/margo/sandbox/shared-lib/constraints/engine/capacity"
 	margoStdAPI "github.com/margo/sandbox/standard/generatedCode/wfm/sbi"
 )
@@ -29,7 +28,6 @@ type scopedDeviceConstraints struct {
 
 type resourceHandler interface {
 	parse(sources []scopedDeviceConstraints, req *Request) error
-	allocatedCapacity(req Request, dst *constraintsCommon.AllocatedCapacity)
 	merge(dst *Request, src Request)
 	hasRequirements(req Request) bool
 }
@@ -130,20 +128,9 @@ func (m *ResourceMatcher) Merge(dst *Request, src Request) {
 	}
 }
 
-// AllocatedCapacity derives the exclusively reserved capacity from req across all registered handlers.
-func (m *ResourceMatcher) AllocatedCapacity(req Request) constraintsCommon.AllocatedCapacity {
-	var allocated constraintsCommon.AllocatedCapacity
-	for _, handler := range m.handlers {
-		handler.allocatedCapacity(req, &allocated)
-	}
-	return allocated
-}
-
 // CheckCapacity verifies that the target device supports and has sufficient remaining
 // capacity for req, accounting for capacity already reserved by active deployments.
-func (m *ResourceMatcher) CheckCapacity(device *margoStdAPI.DeviceCapabilitiesManifest, req Request,
-	reserved constraintsCommon.AllocatedCapacity,
-) error {
+func (m *ResourceMatcher) CheckCapacity(device *margoStdAPI.DeviceCapabilitiesManifest, req Request, reserved Request) error {
 	if m.AreRequirementsEmpty(req) {
 		return nil
 	}
@@ -151,7 +138,11 @@ func (m *ResourceMatcher) CheckCapacity(device *margoStdAPI.DeviceCapabilitiesMa
 		return fmt.Errorf("%w: device capabilities are missing", ErrInsufficientCapacity)
 	}
 
-	ok, reason, err := capacity.New(*device).CheckEligibilityWithUsage(&req.Requirements, reserved)
+	checker, err := capacity.New(*device)
+	if err != nil {
+		return fmt.Errorf("%w: %w", ErrInvalidCapacity, err)
+	}
+	ok, reason, err := checker.CheckEligibilityWithAllocations(&req.Requirements, &reserved.Requirements)
 	if err != nil {
 		return fmt.Errorf("%w: %w", ErrInvalidCapacity, err)
 	}

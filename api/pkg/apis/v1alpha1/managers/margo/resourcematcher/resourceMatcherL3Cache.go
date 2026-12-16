@@ -5,7 +5,6 @@ import (
 	"strings"
 
 	margoNonStdAPI "github.com/margo/sandbox/non-standard/generatedCode/wfm/nbi"
-	constraintsCommon "github.com/margo/sandbox/shared-lib/constraints/common"
 	"github.com/margo/sandbox/shared-lib/quantity"
 	margoStdAPI "github.com/margo/sandbox/standard/generatedCode/wfm/sbi"
 )
@@ -70,21 +69,6 @@ func (l3CacheHandler) parse(sources []scopedDeviceConstraints, req *Request) err
 		req.Requirements.Cache = &reqs
 	}
 	return nil
-}
-
-func (l3CacheHandler) allocatedCapacity(req Request, dst *constraintsCommon.AllocatedCapacity) {
-	if req.Requirements.Cache == nil {
-		return
-	}
-	for _, cache := range *req.Requirements.Cache {
-		if cache.Level == margoStdAPI.DeploymentCacheRequirementLevelL3 &&
-			cache.Allocation == margoStdAPI.DeploymentCacheRequirementAllocationExclusive &&
-			cache.Size != nil {
-			if q, err := quantity.Parse(*cache.Size); err == nil {
-				dst.ExclusiveL3CacheBytes += q.Bytes()
-			}
-		}
-	}
 }
 
 func (l3CacheHandler) merge(dst *Request, src Request) {

@@ -15,7 +15,6 @@ import (
 	"github.com/eclipse-symphony/symphony/coa/pkg/logger"
 	margoNonStdAPI "github.com/margo/sandbox/non-standard/generatedCode/wfm/nbi"
 	margoUtils "github.com/margo/sandbox/non-standard/pkg/utils"
-	constraintsCommon "github.com/margo/sandbox/shared-lib/constraints/common"
 	"github.com/margo/sandbox/standard/generatedCode/wfm/sbi"
 )
 
@@ -154,10 +153,10 @@ func (s *DeploymentManager) deleteObjectFromCache(topic string, event v1alpha2.E
 	return nil
 }
 
-func (s *DeploymentManager) getReservedCapacityOfDevice(ctx context.Context, deviceId string) (constraintsCommon.AllocatedCapacity, error) {
+func (s *DeploymentManager) getReservedCapacityOfDevice(ctx context.Context, deviceId string) (resourcematcher.Request, error) {
 	activeDeployments, err := s.database.GetActiveDeploymentsByDevice(ctx, deviceId)
 	if err != nil {
-		return constraintsCommon.AllocatedCapacity{}, err
+		return resourcematcher.Request{}, err
 	}
 
 	var activeRequests resourcematcher.Request
@@ -165,11 +164,11 @@ func (s *DeploymentManager) getReservedCapacityOfDevice(ctx context.Context, dev
 		depID := stringPtrToString(dep.DeploymentRequest.Id)
 		req, err := s.resourceMatcher.ParseRequest(&dep.DeploymentRequest.Spec.DeploymentProfile)
 		if err != nil {
-			return constraintsCommon.AllocatedCapacity{}, fmt.Errorf("failed to compute resource allocation for deployment %q: %w", depID, err)
+			return resourcematcher.Request{}, fmt.Errorf("failed to compute resource allocation for deployment %q: %w", depID, err)
 		}
 		s.resourceMatcher.Merge(&activeRequests, req)
 	}
-	return s.resourceMatcher.AllocatedCapacity(activeRequests), nil
+	return activeRequests, nil
 }
 
 // CreateDeployment handles the deployment of an application deployment.

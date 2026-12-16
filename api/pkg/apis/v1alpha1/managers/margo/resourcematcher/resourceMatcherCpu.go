@@ -5,7 +5,7 @@ import (
 	"math"
 
 	margoNonStdAPI "github.com/margo/sandbox/non-standard/generatedCode/wfm/nbi"
-	constraintsCommon "github.com/margo/sandbox/shared-lib/constraints/common"
+	"github.com/margo/sandbox/shared-lib/constraints/engine/capacity"
 	margoStdAPI "github.com/margo/sandbox/standard/generatedCode/wfm/sbi"
 )
 
@@ -21,7 +21,7 @@ func getCpuRequirements(constraints *margoNonStdAPI.DeviceConstraints) []margoNo
 }
 
 func parseCpuRequirement(cpu margoNonStdAPI.DeploymentCpuRequirement, scope string) (margoStdAPI.DeploymentCpuRequirement, error) {
-	if err := validateCoreCount(cpu.Cores); err != nil {
+	if err := capacity.ValidateCoreCount(cpu.Cores); err != nil {
 		return margoStdAPI.DeploymentCpuRequirement{}, fmt.Errorf("%w: invalid cpu requirement for %s: %w", ErrInvalidCapacity, scope, err)
 	}
 
@@ -77,17 +77,6 @@ func (cpuHandler) parse(sources []scopedDeviceConstraints, req *Request) error {
 	return nil
 }
 
-func (cpuHandler) allocatedCapacity(req Request, dst *constraintsCommon.AllocatedCapacity) {
-	if req.Requirements.Cpu == nil {
-		return
-	}
-	for _, cpu := range *req.Requirements.Cpu {
-		if cpu.Type != nil && *cpu.Type == margoStdAPI.DeploymentCpuRequirementTypeIsolated {
-			dst.IsolatedCPUCores += cpu.Cores
-		}
-	}
-}
-
 func (cpuHandler) merge(dst *Request, src Request) {
 	if src.Requirements.Cpu == nil || len(*src.Requirements.Cpu) == 0 {
 		return
@@ -102,17 +91,4 @@ func (cpuHandler) merge(dst *Request, src Request) {
 
 func (cpuHandler) hasRequirements(req Request) bool {
 	return req.Requirements.Cpu != nil && len(*req.Requirements.Cpu) > 0
-}
-
-// validateCoreCount ensures a core count is finite and positive (> 0).
-func validateCoreCount(cores float32) error {
-	val := float64(cores)
-	if math.IsNaN(val) || math.IsInf(val, 0) {
-		return fmt.Errorf("core count must be a finite number, got %v", cores)
-	}
-	if cores <= 0 {
-		return fmt.Errorf("core count must be > 0, got %v", cores)
-	}
-
-	return nil
 }
