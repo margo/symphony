@@ -1,15 +1,28 @@
 
 services:
   symphony-api:
-    image: ${SYMPHONY_IMAGE_REF}
+    image: ${SYMPHONY_IMAGE_REF:-ghcr.io/margo/margo-symphony-api/latest}
     container_name: symphony-api-container
     restart: always
-    network_mode: host
     environment:
       LOG_LEVEL: Debug
       CONFIG: /symphony-api-margo.json
+    ports: 
+      - "${NBI_PORT:-8082}:8082"
+      - "${MMI_PORT:-8084}:8084"
     volumes:
       # These are generated using installation scripts, they might not be present in source code.
       - ./certificates:/certificates
       - ./mis:/mis
       - ./symphony-api-margo.json:/symphony-api-margo.json
+  redis_symphony_db:
+    image: redis:${REDIS_VERSION:-7.0.15}
+    container_name: ${REDIS_CONTAINER_NAME:-redis-container}
+    restart: unless-stopped
+    ports:
+      - "${REDIS_PORT:-6379}:6379"
+    volumes:
+      - redis-data:/data
+
+volumes:
+  redis-data:
