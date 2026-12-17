@@ -1,437 +1,21 @@
 package margo
 
 import (
-	"context"
 	"encoding/json"
 	"fmt"
-	"strings"
 
-	"github.com/eclipse-symphony/symphony/api/pkg/apis/v1alpha1/model"
 	"github.com/eclipse-symphony/symphony/coa/pkg/apis/v1alpha2"
-	"github.com/eclipse-symphony/symphony/coa/pkg/logger"
+
 	margoNonStdAPI "github.com/margo/sandbox/non-standard/generatedCode/wfm/nbi"
 	"github.com/margo/sandbox/standard/generatedCode/wfm/sbi"
 )
 
-var transformerLogger = logger.NewLogger("coa.runtime")
-
-// ConversionContext holds minimal data needed from appPkg for conversion
-type ConversionContext struct {
-	SourcePackageName string
-	SourceType        string
-	SourceInfo        interface{}
-}
+var transformerLogger = newKVLogger("coa.runtime")
 
 type MargoTransformer struct{}
 
 func NewMargoTransformer() *MargoTransformer {
 	return &MargoTransformer{}
-}
-
-// Transform database objects to Symphony objects
-func (t *MargoTransformer) AppPackageToSymphonyObjects(
-	ctx context.Context,
-	dbRow AppPackageDatabaseRow,
-	resources map[string][]byte,
-) (*model.CatalogState, *model.SolutionState, *model.SolutionContainerState, error) {
-	// Validate required data
-	if dbRow.AppDescription == nil {
-		return nil, nil, nil, fmt.Errorf("app description is required for transformation")
-	}
-	if dbRow.PackageRequest.Id == nil {
-		return nil, nil, nil, fmt.Errorf("package ID is required for transformation")
-	}
-	if dbRow.AppDescription.Id == nil || *dbRow.AppDescription.Id == "" {
-		return nil, nil, nil, fmt.Errorf("application ID is required for transformation")
-	}
-	transformerLogger.Info("Starting Symphony transformation",
-		"appId", dbRow.AppDescription.Id,
-		"appName", dbRow.AppDescription.Metadata.Name,
-		"packageId", *dbRow.PackageRequest.Id)
-
-	appDesc := *dbRow.AppDescription
-
-	// Extract conversion context from database row
-	convCtx := ConversionContext{
-		SourcePackageName: dbRow.PackageRequest.Metadata.Name,
-		SourceType:        string(dbRow.PackageRequest.Spec.SourceType),
-		SourceInfo:        dbRow.PackageRequest.Spec.Source,
-	}
-
-	// Convert to Catalog
-	catalog, err := t.convertToCatalog(appDesc, convCtx, resources)
-	if err != nil {
-		transformerLogger.Error("Failed to convert to catalog",
-			"appId", *appDesc.Id,
-			"error", err)
-		return nil, nil, nil, fmt.Errorf("failed to convert to catalog: %w", err)
-	}
-
-	// Convert to Solution
-	solution, err := t.convertToSolution(appDesc, catalog.ObjectMeta.Name)
-	if err != nil {
-		transformerLogger.Error("Failed to convert to solution",
-			"appId", *appDesc.Id,
-			"catalogId", catalog.ObjectMeta.Name,
-			"error", err)
-		return nil, nil, nil, fmt.Errorf("failed to convert to solution: %w", err)
-	}
-
-	// Convert to SolutionContainer
-	solutionContainer, err := t.convertToSolutionContainer(appDesc, solution.ObjectMeta.Name)
-	if err != nil {
-		transformerLogger.Error("Failed to convert to solution container",
-			"appId", *appDesc.Id,
-			"solutionId", solution.ObjectMeta.Name,
-			"error", err)
-		return nil, nil, nil, fmt.Errorf("failed to convert to solution container: %w", err)
-	}
-
-	transformerLogger.Info("Symphony transformation completed successfully",
-		"appId", *appDesc.Id,
-		"catalogId", catalog.ObjectMeta.Name,
-		"solutionId", solution.ObjectMeta.Name,
-		"containerId", solutionContainer.ObjectMeta.Name)
-
-	return catalog, solution, solutionContainer, nil
-}
-
-// convertToCatalog converts application description to Catalog object
-func (t *MargoTransformer) convertToCatalog(
-	appDesc margoNonStdAPI.AppDescription,
-	convCtx ConversionContext,
-	resources map[string][]byte,
-) (*model.CatalogState, error) {
-	transformerLogger.Debug("Converting to Catalog object",
-		"appId", *appDesc.Id,
-		"appName", appDesc.Metadata.Name)
-
-	// catalog name should be <rootresource>-v-<version> as per symphony convention
-	catalogId := *appDesc.Id + "-v-" + appDesc.Metadata.Version
-
-	catalog := &model.CatalogState{
-		ObjectMeta: model.ObjectMeta{
-			Name:      catalogId,
-			Namespace: "default",
-		},
-		Spec: &model.CatalogSpec{
-			CatalogType:  "solution",
-			RootResource: *appDesc.Id,
-			Version:      appDesc.Metadata.Version,
-			Properties: map[string]interface{}{
-				"spec": map[string]interface{}{
-					"displayName": appDesc.Metadata.Name,
-					"description": appDesc.Metadata.Description,
-					"version":     appDesc.Metadata.Version,
-					"sourcePackage": map[string]interface{}{
-						"sourceType":  convCtx.SourceType,
-						"sourceInfo":  convCtx.SourceInfo,
-						"packageName": convCtx.SourcePackageName,
-					},
-					"metadata":      appDesc.Metadata,
-					"resourceCount": len(resources),
-				},
-			},
-		},
-	}
-
-	transformerLogger.Debug("Catalog object created successfully",
-		"catalogId", catalogId,
-		"appId", *appDesc.Id)
-
-	return catalog, nil
-}
-
-// convertToSolution converts application description to Solution object
-func (t *MargoTransformer) convertToSolution(
-	appDesc margoNonStdAPI.AppDescription,
-	catalogId string,
-) (*model.SolutionState, error) {
-	transformerLogger.Debug("Converting to Solution object",
-		"appId", *appDesc.Id,
-		"catalogId", catalogId)
-
-	solutionId := *appDesc.Id + "-v-" + appDesc.Metadata.Version
-
-	// Convert deployment profiles to components
-	components, err := t.convertDeploymentProfilesToComponents(appDesc.DeploymentProfiles, appDesc.Configuration, appDesc.Parameters)
-	if err != nil {
-		return nil, fmt.Errorf("failed to convert deployment profiles: %w", err)
-	}
-
-	solution := &model.SolutionState{
-		ObjectMeta: model.ObjectMeta{
-			Name:      solutionId,
-			Namespace: "default",
-		},
-		Spec: &model.SolutionSpec{
-			Version:      appDesc.Metadata.Version,
-			RootResource: *appDesc.Id,
-			// Symphony requires a globally unique solution display name. Margo's
-			// human-readable app name need not be unique across apps or versions;
-			// retain it in the catalog metadata and use the versioned identity here.
-			DisplayName: solutionId,
-			Components:  components,
-			Metadata: map[string]string{
-				"description":   *appDesc.Metadata.Description,
-				"applicationId": *appDesc.Id,
-				"catalogRef":    catalogId,
-				"profileCount":  fmt.Sprintf("%d", len(appDesc.DeploymentProfiles)),
-			},
-		},
-	}
-
-	transformerLogger.Debug("Solution object created successfully",
-		"solutionId", solutionId,
-		"appId", *appDesc.Id,
-		"componentCount", len(components))
-
-	return solution, nil
-}
-
-// convertToSolutionContainer converts application description to SolutionContainer object
-func (t *MargoTransformer) convertToSolutionContainer(
-	appDesc margoNonStdAPI.AppDescription,
-	solutionId string,
-) (*model.SolutionContainerState, error) {
-	transformerLogger.Debug("Converting to SolutionContainer object",
-		"appId", appDesc.Id,
-		"solutionId", solutionId)
-
-	containerId := *appDesc.Id + "-v-" + appDesc.Metadata.Version
-
-	solutionContainer := &model.SolutionContainerState{
-		ObjectMeta: model.ObjectMeta{
-			Name:      containerId,
-			Namespace: "default",
-		},
-		Spec: &model.SolutionContainerSpec{
-			// Add solution container specific properties here
-		},
-	}
-
-	transformerLogger.Debug("SolutionContainer object created successfully",
-		"containerId", containerId,
-		"appId", *appDesc.Id,
-		"solutionId", solutionId)
-
-	return solutionContainer, nil
-}
-
-// convertDeploymentProfilesToComponents converts deployment profiles to Symphony components
-func (t *MargoTransformer) convertDeploymentProfilesToComponents(
-	deploymentProfiles []margoNonStdAPI.AppDeploymentProfile,
-	config *margoNonStdAPI.AppConfigurationSchema,
-	parameters *margoNonStdAPI.AppDescriptionParametersMap,
-) ([]model.ComponentSpec, error) {
-	var components []model.ComponentSpec
-
-	for profileIdx, profile := range deploymentProfiles {
-		for compIdx, component := range profile.Components {
-			var symphonyComponent model.ComponentSpec
-			var err error
-
-			switch profile.Type {
-			case margoNonStdAPI.AppDeploymentProfileTypeHelm:
-				symphonyComponent, err = t.convertHelmComponent(component, profile, parameters)
-			case margoNonStdAPI.AppDeploymentProfileTypeCompose:
-				symphonyComponent, err = t.convertComposeComponent(component, profile, parameters)
-			default:
-				return nil, fmt.Errorf("unsupported profile type: %s", profile.Type)
-			}
-
-			if err != nil {
-				return nil, fmt.Errorf("failed to convert component %d in profile %d: %w", compIdx, profileIdx, err)
-			}
-
-			components = append(components, symphonyComponent)
-		}
-	}
-
-	transformerLogger.Debug("Deployment profiles conversion completed",
-		"totalComponents", len(components))
-
-	return components, nil
-}
-
-// convertHelmComponent converts a Helm component to Symphony ComponentSpec
-func (t *MargoTransformer) convertHelmComponent(
-	component margoNonStdAPI.AppDeploymentProfile_Components_Item,
-	profile margoNonStdAPI.AppDeploymentProfile,
-	parameters *margoNonStdAPI.AppDescriptionParametersMap,
-) (model.ComponentSpec, error) {
-	helmComp, err := component.AsApplicationDeploymentProfileComponent()
-	if err != nil {
-		return model.ComponentSpec{}, fmt.Errorf("failed to parse helm component: %w", err)
-	}
-
-	// Build component properties
-	properties := map[string]interface{}{
-		"chart": map[string]interface{}{
-			"repository": helmComp.Properties.Repository,
-			"name":       helmComp.Name,
-		},
-	}
-
-	// Add optional properties
-	if helmComp.Properties.Revision != "" {
-		properties["chart"].(map[string]interface{})["version"] = helmComp.Properties.Revision
-	}
-	if helmComp.Properties.Timeout != nil {
-		properties["timeout"] = *helmComp.Properties.Timeout
-	}
-	if helmComp.Properties.Wait != nil {
-		properties["wait"] = *helmComp.Properties.Wait
-	}
-
-	// Apply parameter overrides
-	if parameters != nil {
-		values, err := t.resolveComponentParameters(helmComp.Name, *parameters)
-		if err != nil {
-			return model.ComponentSpec{}, fmt.Errorf("failed to resolve parameters: %w", err)
-		}
-		if len(values) > 0 {
-			properties["values"] = values
-		}
-	}
-
-	return model.ComponentSpec{
-		Name:       helmComp.Name,
-		Type:       "helm.v3",
-		Properties: properties,
-	}, nil
-}
-
-// convertComposeComponent converts a Compose component to Symphony ComponentSpec
-func (t *MargoTransformer) convertComposeComponent(
-	component margoNonStdAPI.AppDeploymentProfile_Components_Item,
-	profile margoNonStdAPI.AppDeploymentProfile,
-	parameters *margoNonStdAPI.AppDescriptionParametersMap,
-) (model.ComponentSpec, error) {
-	composeComp, err := component.AsApplicationDeploymentProfileComponent()
-	if err != nil {
-		return model.ComponentSpec{}, fmt.Errorf("failed to parse compose component: %w", err)
-	}
-
-	// Build component properties for Compose
-	properties := map[string]interface{}{
-		"compose": map[string]interface{}{
-			"repository": composeComp.Properties.Repository,
-			"revision":   composeComp.Properties.Revision,
-		},
-	}
-
-	if composeComp.Properties.Timeout != nil {
-		properties["timeout"] = *composeComp.Properties.Timeout
-	}
-	if composeComp.Properties.Wait != nil {
-		properties["wait"] = *composeComp.Properties.Wait
-	}
-
-	// Apply parameter overrides
-	if parameters != nil {
-		values, err := t.resolveComponentParameters(composeComp.Name, *parameters)
-		if err != nil {
-			return model.ComponentSpec{}, fmt.Errorf("failed to resolve parameters: %w", err)
-		}
-		if len(values) > 0 {
-			properties["values"] = values
-		}
-	}
-
-	return model.ComponentSpec{
-		Name:       composeComp.Name,
-		Type:       "compose",
-		Properties: properties,
-	}, nil
-}
-
-// resolveComponentParameters resolves parameters for a specific component
-func (t *MargoTransformer) resolveComponentParameters(
-	componentName string,
-	parameters margoNonStdAPI.AppDescriptionParametersMap,
-) (map[string]interface{}, error) {
-	values := make(map[string]interface{})
-
-	for paramName, paramValue := range parameters {
-		if paramValue.Targets == nil {
-			continue
-		}
-
-		for _, target := range paramValue.Targets {
-			// Check if this parameter targets our component
-			for _, targetComponent := range target.Components {
-				if targetComponent == componentName {
-					// Apply parameter using JSONPath pointer
-					if paramValue.Value != nil {
-						if err := t.applyParameterValue(values, target.Pointer, paramValue.Value); err != nil {
-							return nil, fmt.Errorf("failed to apply parameter %s: %w", paramName, err)
-						}
-					}
-				}
-			}
-		}
-	}
-
-	return values, nil
-}
-
-// applyParameterValue applies a parameter value to a nested map using JSONPath-like pointer
-func (t *MargoTransformer) applyParameterValue(values map[string]interface{}, pointer string, value interface{}) error {
-	transformerLogger.Debug("Applying parameter value",
-		"pointer", pointer,
-		"value", value)
-
-	// Remove leading slash if present (JSONPath format)
-	pointer = strings.TrimPrefix(pointer, "/")
-
-	if pointer == "" {
-		return fmt.Errorf("empty parameter pointer")
-	}
-
-	// Split the pointer into path segments
-	segments := strings.Split(pointer, "/")
-
-	// Navigate to the parent of the target field
-	current := values
-	for i, segment := range segments[:len(segments)-1] {
-		// Handle array indices (e.g., "items[0]" or "items.0")
-		if strings.Contains(segment, "[") && strings.Contains(segment, "]") {
-			return fmt.Errorf("array indexing not yet supported in parameter pointer: %s", pointer)
-		}
-
-		// Create nested map if it doesn't exist
-		if _, exists := current[segment]; !exists {
-			current[segment] = make(map[string]interface{})
-		}
-
-		// Ensure the current segment is a map
-		nextMap, ok := current[segment].(map[string]interface{})
-		if !ok {
-			return fmt.Errorf("cannot navigate through non-map value at segment %d (%s) in pointer %s", i, segment, pointer)
-		}
-
-		current = nextMap
-	}
-
-	// Set the final value
-	finalKey := segments[len(segments)-1]
-
-	// Try to parse value as different types
-	parsedValue := t.parseParameterValue(value)
-	current[finalKey] = parsedValue
-
-	transformerLogger.Debug("Successfully applied parameter value",
-		"pointer", pointer,
-		"finalKey", finalKey,
-		"parsedValue", parsedValue)
-
-	return nil
-}
-
-// parseParameterValue attempts to parse a string value into appropriate Go types
-func (t *MargoTransformer) parseParameterValue(value interface{}) interface{} {
-	return value
 }
 
 func (t *MargoTransformer) convertConfigurationSchema(
@@ -489,12 +73,17 @@ func (t *MargoTransformer) convertConfigurationSchema(
 }
 
 // ConvertDeploymentProfile converts the deployment profile cleanly
-func (t *MargoTransformer) ConvertDeploymentProfile(profile margoNonStdAPI.DeploymentExecutionProfile) sbi.AppDeploymentProfile {
-	return sbi.AppDeploymentProfile{
-		Type:              sbi.AppDeploymentProfileType(profile.Type),
-		Components:        t.convertComponents(profile.Components),
-		DeviceConstraints: t.convertDeviceConstraints(profile.DeviceConstraints),
+func (t *MargoTransformer) ConvertDeploymentProfile(profile margoNonStdAPI.DeploymentExecutionProfile) (sbi.AppDeploymentProfile, error) {
+	pc, err := t.convertPlacementConstraints(profile.PlacementConstraints)
+	if err != nil {
+		return sbi.AppDeploymentProfile{}, fmt.Errorf("failed to convert nbi placement constraints to sbi placement constraints: %w", err)
 	}
+	deploymentProfile := sbi.AppDeploymentProfile{
+		Components:           t.convertComponents(profile.Components),
+		Key:                  profile.Key,
+		PlacementConstraints: pc,
+	}
+	return deploymentProfile, nil
 }
 
 // convertComponents converts deployment profile components
@@ -506,17 +95,27 @@ func (t *MargoTransformer) convertComponents(components []margoNonStdAPI.Deploym
 	return result
 }
 
-func (t *MargoTransformer) convertDeviceConstraints(dc *margoNonStdAPI.DeviceConstraints) *sbi.DeviceConstraints {
-	// device constraints are not a required parameter, if not present, omit it.
-	if dc == nil {
-		return nil
+func (t *MargoTransformer) convertPlacementConstraints(pc *[]margoNonStdAPI.PlacementConstraints) (*[]sbi.PlacementConstraints, error) {
+	// placement constraints are not a required parameter, if not present, omit it.
+	if pc == nil {
+		return nil, nil
 	}
 
-	result := sbi.DeviceConstraints{}
-	// TODO: do not supress errors
-	rawDc, _ := json.Marshal(*dc)
-	json.Unmarshal(rawDc, &result)
-	return &result
+	placementConstraints := make([]sbi.PlacementConstraints, len(*pc))
+
+	for i, constraint := range *pc {
+		rawJson, err := json.Marshal(constraint)
+		if err != nil {
+			return nil, fmt.Errorf("failed to marshal nbi placement constraints: %w", err)
+		}
+		var sbiPlacementConstraint sbi.PlacementConstraints
+		err = json.Unmarshal(rawJson, &sbiPlacementConstraint)
+		if err != nil {
+			return nil, fmt.Errorf("failed to unmarshal into sbi placement constraints: %w", err)
+		}
+		placementConstraints[i] = sbiPlacementConstraint
+	}
+	return &placementConstraints, nil
 }
 
 // convertComponent converts a single component
@@ -561,20 +160,20 @@ func (t *MargoTransformer) MergeWithAppPackage(req *margoNonStdAPI.ApplicationDe
 	if req == nil || appPkg.Description == nil {
 		return v1alpha2.NewCOAError(nil, "deployment and application description are required", v1alpha2.BadRequest)
 	}
-	targetProfile := t.findMatchingProfileInApp(req.Spec.DeploymentProfile.Type, appPkg.Description.DeploymentProfiles)
+	targetProfile := t.findMatchingProfileInApp(req.Spec.DeploymentProfile.Key, appPkg.Description.DeploymentProfiles)
 	if targetProfile == nil {
 		return v1alpha2.NewCOAError(nil, "requested deployment profile is not supplied by the application package", v1alpha2.BadRequest)
 	}
 
-	// as device constraints are not a required field
-	if targetProfile.DeviceConstraints != nil {
-		req.Spec.DeploymentProfile.DeviceConstraints = targetProfile.DeviceConstraints
+	// as placement constraints are not a required field
+	if targetProfile.PlacementConstraints != nil {
+		req.Spec.DeploymentProfile.PlacementConstraints = targetProfile.PlacementConstraints
 	}
 
 	appComponents := t.buildComponentMap(*targetProfile)
 
 	for i := range req.Spec.DeploymentProfile.Components {
-		if err := t.mergeComponent(&req.Spec.DeploymentProfile.Components[i], appComponents, targetProfile.Type); err != nil {
+		if err := t.mergeComponent(&req.Spec.DeploymentProfile.Components[i], appComponents, targetProfile.Key); err != nil {
 			deploymentLogger.Warn("Failed to merge component", "index", i, "error", err)
 			return err
 		}
@@ -585,7 +184,7 @@ func (t *MargoTransformer) MergeWithAppPackage(req *margoNonStdAPI.ApplicationDe
 		appPkgParams = *appPkg.Description.Parameters
 	}
 	if err := t.mergeParameters(req.Spec.Parameters, appPkgParams); err != nil {
-		deploymentLogger.Warn("Failed to merge parameters", "error", err)
+		transformerLogger.Warn("Failed to merge parameters", "error", err)
 		return err
 	}
 
@@ -629,9 +228,9 @@ func (t *MargoTransformer) mergeParameters(overrides *margoNonStdAPI.DeploymentP
 }
 
 // findMatchingProfileInApp finds the deployment profile that matches the request
-func (t *MargoTransformer) findMatchingProfileInApp(reqType margoNonStdAPI.DeploymentExecutionProfileType, profiles []margoNonStdAPI.AppDeploymentProfile) *margoNonStdAPI.AppDeploymentProfile {
+func (t *MargoTransformer) findMatchingProfileInApp(reqKey string, profiles []margoNonStdAPI.AppDeploymentProfile) *margoNonStdAPI.AppDeploymentProfile {
 	for _, profile := range profiles {
-		if profile.Type == margoNonStdAPI.AppDeploymentProfileType(reqType) {
+		if profile.Key == reqKey {
 			return &profile
 		}
 	}
@@ -642,12 +241,12 @@ func (t *MargoTransformer) findMatchingProfileInApp(reqType margoNonStdAPI.Deplo
 func (t *MargoTransformer) buildComponentMap(profile margoNonStdAPI.AppDeploymentProfile) map[string]interface{} {
 	components := make(map[string]interface{})
 	for _, component := range profile.Components {
-		switch profile.Type {
-		case margoNonStdAPI.AppDeploymentProfileTypeHelm:
+		switch profile.Key {
+		case DeploymentProfileKeyHelm:
 			if helmComp, err := component.AsApplicationDeploymentProfileComponent(); err == nil {
 				components[helmComp.Name] = helmComp
 			}
-		case margoNonStdAPI.AppDeploymentProfileTypeCompose:
+		case DeploymentProfileKeyCompose:
 			if composeComp, err := component.AsApplicationDeploymentProfileComponent(); err == nil {
 				components[composeComp.Name] = composeComp
 			}
@@ -656,14 +255,18 @@ func (t *MargoTransformer) buildComponentMap(profile margoNonStdAPI.AppDeploymen
 	return components
 }
 
-func (t *MargoTransformer) mergeComponent(reqComponent *margoNonStdAPI.DeploymentExecutionProfile_Components_Item, appComponents map[string]interface{}, profileType margoNonStdAPI.AppDeploymentProfileType) error {
-	switch profileType {
-	case margoNonStdAPI.AppDeploymentProfileTypeHelm:
+func (t *MargoTransformer) mergeComponent(
+	reqComponent *margoNonStdAPI.DeploymentExecutionProfile_Components_Item,
+	appComponents map[string]interface{},
+	profileKey string,
+) error {
+	switch profileKey {
+	case DeploymentProfileKeyHelm:
 		return t.mergeHelmComponent(reqComponent, appComponents)
-	case margoNonStdAPI.AppDeploymentProfileTypeCompose:
+	case DeploymentProfileKeyCompose:
 		return t.mergeComposeComponent(reqComponent, appComponents)
 	default:
-		return fmt.Errorf("unsupported profile type: %s", profileType)
+		return fmt.Errorf("unsupported profile key: %s", profileKey)
 	}
 }
 

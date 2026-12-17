@@ -5,8 +5,6 @@ on:
     paths:
       - 'api/pkg/apis/v1alpha1/managers/margo/**'
       - 'api/pkg/apis/v1alpha1/vendors/margo/**'
-      - 'api/pkg/apis/v1alpha1/managers/solutions/**'
-      - 'api/pkg/apis/v1alpha1/validation/**'
       - 'api/go.*'
       - 'coa/**'
       - '.github/workflows/margo-package-regression.yml'
@@ -14,8 +12,6 @@ on:
     paths:
       - 'api/pkg/apis/v1alpha1/managers/margo/**'
       - 'api/pkg/apis/v1alpha1/vendors/margo/**'
-      - 'api/pkg/apis/v1alpha1/managers/solutions/**'
-      - 'api/pkg/apis/v1alpha1/validation/**'
       - 'api/go.*'
       - 'coa/**'
       - '.github/workflows/margo-package-regression.yml'
@@ -35,7 +31,7 @@ jobs:
       - uses: actions/checkout@v4
         with:
           repository: margo/sandbox
-          ref: 64d7a7433e304f1694b2f72d9bf3af288de5e368
+          ref: 3239ba39cc531f9171126b955818757e4b19e733
           path: .ci/sandbox
       - uses: actions/setup-go@v5
         with:
@@ -55,7 +51,7 @@ jobs:
           go mod edit -modfile=go.ci.mod -replace=github.com/margo/sandbox="$GITHUB_WORKSPACE/.ci/sandbox"
       - name: Regression and race tests
         working-directory: api
-        run: go test -modfile=go.ci.mod -race -count=1 ./pkg/apis/v1alpha1/managers/margo ./pkg/apis/v1alpha1/vendors/margo ./pkg/apis/v1alpha1/managers/solutions ./pkg/apis/v1alpha1/validation
+        run: go test -modfile=go.ci.mod -race -count=1 ./pkg/apis/v1alpha1/managers/margo ./pkg/apis/v1alpha1/vendors/margo
       - name: Vet
         working-directory: api
-        run: go vet -modfile=go.ci.mod ./pkg/apis/v1alpha1/managers/margo ./pkg/apis/v1alpha1/vendors/margo ./pkg/apis/v1alpha1/managers/solutions ./pkg/apis/v1alpha1/validation
+        run: go vet -modfile=go.ci.mod ./pkg/apis/v1alpha1/managers/margo ./pkg/apis/v1alpha1/vendors/margo

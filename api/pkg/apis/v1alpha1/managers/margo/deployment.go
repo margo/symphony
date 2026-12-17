@@ -135,8 +135,8 @@ func (s *DeploymentManager) deleteObjectFromCache(topic string, event v1alpha2.E
 		err = s.database.DeleteAppPackage(context.Background(), *event.Body.(AppPackageDatabaseRow).PackageRequest.Id)
 	case DeploymentDatabaseRow:
 		err = s.database.DeleteDeployment(context.Background(), *event.Body.(DeploymentDatabaseRow).DeploymentRequest.Id, false)
-	case DeviceDatabaseRow:
-		err = s.database.DeleteDevice(context.Background(), event.Body.(DeviceDatabaseRow).Capabilities.Properties.Id)
+	case WorkloadTargetDatabaseRow:
+		err = s.database.DeleteWorkloadTarget(context.Background(), event.Body.(WorkloadTargetDatabaseRow).WorkloadTargetId)
 	default:
 		deploymentLogger.ErrorfCtx(context.Background(), "deleteObjectFromCache: Invalid event body: known object is missing or not of the correct type")
 		return fmt.Errorf("invalid event body: deployment is missing or not of the correct type")
@@ -153,29 +153,33 @@ func (s *DeploymentManager) deleteObjectFromCache(topic string, event v1alpha2.E
 
 // CreateDeployment handles the deployment of an application deployment.
 func (s *DeploymentManager) CreateDeployment(ctx context.Context, req margoNonStdAPI.ApplicationDeploymentManifestRequest, appPkg ApplicationPackage) (*margoNonStdAPI.ApplicationDeploymentManifestResp, error) {
-	deploymentLogger.InfofCtx(ctx, "CreateDeployment: Starting deployment process for '%s'", req.Metadata.Name)
 
 	if req.Metadata.Name == "" {
-		return nil, v1alpha2.NewCOAError(nil, "deployment name is required", v1alpha2.BadRequest)
+		return nil, fmt.Errorf("deployment name is required")
 	}
 
-	// Onboarding is asynchronous. Failed/incomplete packages can have no
-	// description; reject them before profile merging or any deployment writes.
-	if appPkg.Package.Status == nil || appPkg.Package.Status.State == nil ||
-		*appPkg.Package.Status.State != margoNonStdAPI.ApplicationPackageStatusStateONBOARDED {
+	// Reject asynchronous/incomplete packages before logging, merging or state writes.
+	if appPkg.Package.Status == nil || appPkg.Package.Status.State == nil || *appPkg.Package.Status.State != margoNonStdAPI.ApplicationPackageStatusStateONBOARDED {
 		return nil, v1alpha2.NewCOAError(nil, "referenced application package is not onboarded", v1alpha2.Conflict)
 	}
-	if appPkg.Description == nil || appPkg.Description.Id == nil ||
-		strings.TrimSpace(*appPkg.Description.Id) == "" || strings.TrimSpace(appPkg.Description.Metadata.Version) == "" {
-		return nil, v1alpha2.NewCOAError(nil, "referenced application package has an incomplete description", v1alpha2.Conflict)
+	if appPkg.Package.Id == nil || strings.TrimSpace(*appPkg.Package.Id) == "" || appPkg.Description == nil || appPkg.Description.Id == nil || strings.TrimSpace(*appPkg.Description.Id) == "" || strings.TrimSpace(appPkg.Description.Metadata.Version) == "" {
+		return nil, v1alpha2.NewCOAError(nil, "referenced application package has an incomplete identity or description", v1alpha2.Conflict)
 	}
+
+	deploymentLogger.InfofCtx(ctx, "CreateDeployment: packageId=%s appId=%s appName=%s version=%s",
+		*appPkg.Package.Id,
+		*appPkg.Description.Id,
+		appPkg.Description.Metadata.Name,
+		appPkg.Description.Metadata.Version)
+
+	deploymentLogger.InfofCtx(ctx, "CreateDeployment: Starting deployment process for '%s'", req.Metadata.Name)
 
 	// Create deployment response with clean builder
 	deployment := s.buildInitialDeployment(req)
 
 	// Process deployment profiles
 	if err := s.tranformer.MergeWithAppPackage(deployment, appPkg); err != nil {
-		return nil, err
+		return nil, v1alpha2.NewCOAError(err, "failed to process deployment profiles", v1alpha2.GetErrorState(err))
 	}
 
 	// Store in database (single call)
@@ -183,27 +187,27 @@ func (s *DeploymentManager) CreateDeployment(ctx context.Context, req margoNonSt
 		return nil, fmt.Errorf("failed to store deployment: %w", err)
 	}
 
-	// Trigger bundle generation when deployment assigned to device
+	// Trigger bundle generation when deployment assigned to workloadTarget
 	if req.Spec.DeviceRef != nil && req.Spec.DeviceRef.Id != nil {
-		deviceId := *req.Spec.DeviceRef.Id
-		deploymentLogger.InfofCtx(ctx, "CreateDeployment: Triggering bundle generation for device %s", deviceId)
+		workloadTargetId := *req.Spec.DeviceRef.Id
+		deploymentLogger.InfofCtx(ctx, "CreateDeployment: Triggering bundle generation for workloadTarget %s", workloadTargetId)
 
 		go func() {
 			// Add delay to ensure database consistency
 			time.Sleep(500 * time.Millisecond)
 
 			if s.bundleManager != nil {
-				if err := s.bundleManager.rebuildTheBundleForDevice(context.Background(), deviceId); err != nil {
-					deploymentLogger.ErrorfCtx(context.Background(), "Failed to rebuild bundle for device %s: %v", deviceId, err)
+				if err := s.bundleManager.rebuildTheBundleForWorkloadTarget(context.Background(), workloadTargetId); err != nil {
+					deploymentLogger.ErrorfCtx(context.Background(), "Failed to rebuild bundle for workloadTarget %s: %v", workloadTargetId, err)
 				} else {
-					deploymentLogger.InfofCtx(context.Background(), "Successfully rebuilt bundle for device %s", deviceId)
+					deploymentLogger.InfofCtx(context.Background(), "Successfully rebuilt bundle for workloadTarget %s", workloadTargetId)
 				}
 			} else {
-				deploymentLogger.ErrorfCtx(context.Background(), "Bundle manager is nil for device %s", deviceId)
+				deploymentLogger.ErrorfCtx(context.Background(), "Bundle manager is nil for workloadTarget %s", workloadTargetId)
 			}
 		}()
 	} else {
-		deploymentLogger.WarnfCtx(ctx, "CreateDeployment: No device reference found in deployment request")
+		deploymentLogger.WarnfCtx(ctx, "CreateDeployment: No workloadTarget reference found in deployment request")
 	}
 
 	deploymentLogger.InfofCtx(ctx, "CreateDeployment: Successfully created deployment '%s'", *deployment.Id)
@@ -283,16 +287,16 @@ func (s *DeploymentManager) DeleteDeployment(ctx context.Context, deploymentId s
 
 	deploymentLogger.InfofCtx(ctx, "DeleteDeployment: Starting deletion for deployment '%s'", deploymentId)
 
-	// Get deployment to extract device ID before deletion
+	// Get deployment to extract workloadTarget ID before deletion
 	deployment, err := s.database.GetDeployment(ctx, deploymentId)
 	if err != nil {
 		return nil, fmt.Errorf("failed to get deployment '%s': %w", deploymentId, err)
 	}
 
-	// Extract device ID for bundle regeneration
-	var deviceId string
+	// Extract workloadTarget ID for bundle regeneration
+	var workloadTargetId string
 	if deployment.DeploymentRequest.Spec.DeviceRef != nil && deployment.DeploymentRequest.Spec.DeviceRef.Id != nil {
-		deviceId = *deployment.DeploymentRequest.Spec.DeviceRef.Id
+		workloadTargetId = *deployment.DeploymentRequest.Spec.DeviceRef.Id
 	}
 
 	// Use state machine for clean state transition to "Removing"
@@ -302,19 +306,19 @@ func (s *DeploymentManager) DeleteDeployment(ctx context.Context, deploymentId s
 
 	deploymentLogger.InfofCtx(ctx, "DeleteDeployment: Transitioned deployment '%s' to REMOVING state", deploymentId)
 
-	// Trigger bundle regeneration if deployment was assigned to a device
-	if deviceId != "" {
-		deploymentLogger.InfofCtx(ctx, "DeleteDeployment: Triggering bundle regeneration for device %s after deletion", deviceId)
+	// Trigger bundle regeneration if deployment was assigned to a workloadTarget
+	if workloadTargetId != "" {
+		deploymentLogger.InfofCtx(ctx, "DeleteDeployment: Triggering bundle regeneration for workloadTarget %s after deletion", workloadTargetId)
 
 		go func() {
 			// Add delay to ensure state machine update is persisted
 			time.Sleep(500 * time.Millisecond)
 
 			if s.bundleManager != nil {
-				if err := s.bundleManager.rebuildTheBundleForDevice(context.Background(), deviceId); err != nil {
-					deploymentLogger.ErrorfCtx(context.Background(), "Failed to rebuild bundle for device %s after deletion: %v", deviceId, err)
+				if err := s.bundleManager.rebuildTheBundleForWorkloadTarget(context.Background(), workloadTargetId); err != nil {
+					deploymentLogger.ErrorfCtx(context.Background(), "Failed to rebuild bundle for workloadTarget %s after deletion: %v", workloadTargetId, err)
 				} else {
-					deploymentLogger.InfofCtx(context.Background(), "Successfully rebuilt bundle for device %s after deletion", deviceId)
+					deploymentLogger.InfofCtx(context.Background(), "Successfully rebuilt bundle for workloadTarget %s after deletion", workloadTargetId)
 				}
 			}
 		}()
@@ -356,19 +360,24 @@ func (s *DeploymentManager) buildDesiredState(deployment margoNonStdAPI.Applicat
 		namespace = *deployment.Metadata.Namespace
 	}
 
+	deploymentProfile, err := s.tranformer.ConvertDeploymentProfile(deployment.Spec.DeploymentProfile)
+	if err != nil {
+		return AppDeploymentState{}, fmt.Errorf("failed to convert deployment profile: %w", err)
+	}
+
 	desiredState := AppDeploymentState{
 		AppDeploymentManifest: sbi.AppDeploymentManifest{
 			Metadata: sbi.AppDeploymentMetadata{
 				Name:      deployment.Metadata.Name,
 				Namespace: namespace,
 				// Annotations: deployment.Metadata.Annotations,
-				Labels:   deployment.Metadata.Labels,
-				DeviceId: *deployment.Spec.DeviceRef.Id,
+				Labels:           deployment.Metadata.Labels,
+				WorkloadTargetId: *deployment.Spec.DeviceRef.Id,
 			},
 			Id: deployment.Id,
 			Spec: sbi.AppDeploymentSpec{
 				ApplicationId:     appId,
-				DeploymentProfile: s.tranformer.ConvertDeploymentProfile(deployment.Spec.DeploymentProfile),
+				DeploymentProfile: deploymentProfile,
 				Parameters:        &sbi.AppDeploymentParams{},
 			},
 		},

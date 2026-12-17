@@ -9,10 +9,6 @@ import (
 	"strings"
 	"time"
 
-	"github.com/eclipse-symphony/symphony/api/pkg/apis/v1alpha1/managers/catalogs"
-	"github.com/eclipse-symphony/symphony/api/pkg/apis/v1alpha1/managers/solutioncontainers"
-	"github.com/eclipse-symphony/symphony/api/pkg/apis/v1alpha1/managers/solutions"
-	"github.com/eclipse-symphony/symphony/api/pkg/apis/v1alpha1/model"
 	"github.com/eclipse-symphony/symphony/api/pkg/apis/v1alpha1/validation"
 	"github.com/eclipse-symphony/symphony/coa/pkg/apis/v1alpha2/contexts"
 	"github.com/eclipse-symphony/symphony/coa/pkg/apis/v1alpha2/managers"
@@ -24,7 +20,7 @@ import (
 	margoUtils "github.com/margo/sandbox/non-standard/pkg/utils"
 )
 
-var appPkgLogger = logger.NewLogger("coa.runtime")
+var appPkgLogger = newKVLogger("coa.runtime")
 
 type ApplicationPackage struct {
 	Package     margoNonStdAPI.ApplicationPackageManifestResp
@@ -36,7 +32,6 @@ type AppPkgManager struct {
 	managers.Manager
 	Database       *MargoDatabase
 	StateMachine   *AppPkgStateMachine
-	Transformer    *MargoTransformer
 	needValidate   bool
 	MargoValidator validation.MargoValidator
 }
@@ -71,11 +66,8 @@ func (s *AppPkgManager) Init(
 	)
 	appPkgLogger.Debug("MargoDatabase initialized successfully")
 
-	s.StateMachine = NewAppPkgStateMachine(s.Database, appPkgLogger)
-	appPkgLogger.Debug("MargoTransformer initialized successfully")
-
-	s.Transformer = NewMargoTransformer()
-	appPkgLogger.Debug("MargoTransformer initialized successfully")
+	s.StateMachine = NewAppPkgStateMachine(s.Database, logger.NewLogger("coa.runtime"))
+	appPkgLogger.Debug("AppPkgStateMachine initialized successfully")
 
 	s.needValidate = managers.NeedObjectValidate(config, providers)
 	if s.needValidate {
@@ -93,10 +85,7 @@ func (s *AppPkgManager) Init(
 // OnboardAppPkg handles the complete application package onboarding process.
 func (s *AppPkgManager) OnboardAppPkg(
 	ctx context.Context,
-	req margoNonStdAPI.ApplicationPackageManifestRequest,
-	solutionsManager *solutions.SolutionsManager,
-	solutionContainerManager *solutioncontainers.SolutionContainersManager,
-	catalogsManager *catalogs.CatalogsManager) (*ApplicationPackage, error) {
+	req margoNonStdAPI.ApplicationPackageManifestRequest) (*ApplicationPackage, error) {
 	startTime := time.Now()
 	appPkgLogger.Info("Starting package onboarding process",
 		"packageName", req.Metadata.Name,
@@ -180,9 +169,6 @@ func (s *AppPkgManager) OnboardAppPkg(
 		s.processPackageAsync(
 			ctx,
 			appPkg,
-			solutionsManager,
-			solutionContainerManager,
-			catalogsManager,
 		)
 	}()
 
@@ -198,10 +184,7 @@ func (s *AppPkgManager) OnboardAppPkg(
 // processPackageAsync handles the asynchronous package processing workflow with state machine integration.
 func (s *AppPkgManager) processPackageAsync(
 	ctx context.Context,
-	appPkg ApplicationPackage,
-	solutionsManager *solutions.SolutionsManager,
-	solutionContainerManager *solutioncontainers.SolutionContainersManager,
-	catalogsManager *catalogs.CatalogsManager) {
+	appPkg ApplicationPackage) {
 
 	processStart := time.Now()
 	packageId := *appPkg.Package.Id
@@ -292,9 +275,6 @@ func (s *AppPkgManager) processPackageAsync(
 			ctx,
 			pkgMgr,
 			appPkg,
-			solutionsManager,
-			solutionContainerManager,
-			catalogsManager,
 		)
 		if err != nil {
 			processingError = err
@@ -308,7 +288,7 @@ func (s *AppPkgManager) processPackageAsync(
 		// Update the package with processed data
 		appPkg.Description = processedPkg.Description
 		appPkg.Resources = processedPkg.Resources
-		contextualInfo = "Package processed and Symphony objects created successfully"
+		contextualInfo = "Package processed successfully"
 
 	default:
 		processingError = fmt.Errorf(
@@ -357,10 +337,7 @@ func (s *AppPkgManager) processPackageAsync(
 func (s *AppPkgManager) processOciRepositoryWithStateTracking(
 	ctx context.Context,
 	pkgMgr *packageManager.PackageManager,
-	pkg ApplicationPackage,
-	solutionsManager *solutions.SolutionsManager,
-	solutionContainerManager *solutioncontainers.SolutionContainersManager,
-	catalogsManager *catalogs.CatalogsManager) (*ApplicationPackage, error) {
+	pkg ApplicationPackage) (*ApplicationPackage, error) {
 
 	ociProcessStart := time.Now()
 	packageId := *pkg.Package.Id
@@ -509,7 +486,7 @@ func (s *AppPkgManager) processOciRepositoryWithStateTracking(
 		packageId,
 	)
 	if err := s.validateApplicationDescription(appDesc); err != nil {
-		appPkgLogger.Error("Application description validation failed",
+		appPkgLogger.Error("Application description validation failed ",
 			"packageId", packageId,
 			"appId", appDesc.Id,
 			"error", err)
@@ -542,55 +519,6 @@ func (s *AppPkgManager) processOciRepositoryWithStateTracking(
 		"totalResourceCount",
 		len(allResources),
 	)
-
-	// Phase 8: Convert to Symphony objects
-	appPkgLogger.Info("Phase 8: Converting application to Symphony objects",
-		"packageId", packageId,
-		"appId", appDesc.Id)
-
-	dbRow := AppPackageDatabaseRow{
-		PackageRequest: pkg.Package,
-		AppDescription: appDesc,
-		AppResources:   allResources,
-	}
-
-	catalog, solution, solutionContainer, err := s.Transformer.AppPackageToSymphonyObjects(
-		ctx,
-		dbRow,
-		allResources,
-	)
-	if err != nil {
-		appPkgLogger.Error("Failed to convert to Symphony objects",
-			"packageId", packageId,
-			"appId", appDesc.Id,
-			"error", err)
-		return nil, fmt.Errorf("failed to convert to Symphony objects: %w", err)
-	}
-
-	appPkgLogger.Info("Successfully converted to Symphony objects",
-		"packageId", packageId,
-		"catalogId", catalog.ObjectMeta.Name,
-		"solutionId", solution.ObjectMeta.Name,
-		"containerId", solutionContainer.ObjectMeta.Name)
-
-	// Phase 9: Store Symphony objects
-	appPkgLogger.Info("Phase 9: Storing Symphony objects in state provider",
-		"packageId", packageId)
-
-	if err := s.storeSymphonyObjects(
-		ctx,
-		catalog,
-		solution,
-		solutionContainer,
-		solutionsManager,
-		solutionContainerManager,
-		catalogsManager,
-	); err != nil {
-		appPkgLogger.Error("Failed to store Symphony objects",
-			"packageId", packageId,
-			"error", err)
-		return nil, fmt.Errorf("failed to store Symphony objects: %w", err)
-	}
 
 	totalProcessDuration := time.Since(ociProcessStart)
 	appPkgLogger.Info("OCI repository processing completed successfully",
@@ -628,7 +556,7 @@ func (s *AppPkgManager) parseApplicationDescription(
 		}
 	}
 
-	appPkgLogger.Debug("Found application description file",
+	appPkgLogger.Debug("Found application description file ",
 		"descriptionFile", descriptionFile)
 
 	// Read and parse YAML file
@@ -754,6 +682,11 @@ func (s *AppPkgManager) getResourceFileNames(
 func (s *AppPkgManager) validateApplicationDescription(
 	appDesc *margoNonStdAPI.AppDescription,
 ) error {
+
+	if appDesc == nil {
+		return fmt.Errorf("application description is required")
+	}
+
 	appPkgLogger.Debug("Validating application description",
 		"appId", appDesc.Id,
 		"appName", appDesc.Metadata.Name)
@@ -774,8 +707,8 @@ func (s *AppPkgManager) validateApplicationDescription(
 
 	// Validate deployment profiles
 	for i, profile := range appDesc.DeploymentProfiles {
-		if profile.Type == "" {
-			return fmt.Errorf("deployment profile %d: type is required", i)
+		if profile.Key == "" {
+			return fmt.Errorf("deployment profile %d: key is required", i)
 		}
 		if len(profile.Components) == 0 {
 			return fmt.Errorf(
@@ -784,7 +717,7 @@ func (s *AppPkgManager) validateApplicationDescription(
 			)
 		}
 
-		if profile.Type == margoNonStdAPI.AppDeploymentProfileTypeHelm {
+		if profile.Key == DeploymentProfileKeyHelm {
 			for j, component := range profile.Components {
 				helmComp, _ := component.AsApplicationDeploymentProfileComponent()
 				if helmComp.Name == "" {
@@ -796,7 +729,7 @@ func (s *AppPkgManager) validateApplicationDescription(
 				}
 			}
 		}
-		if profile.Type == margoNonStdAPI.AppDeploymentProfileTypeCompose {
+		if profile.Key == DeploymentProfileKeyCompose {
 			for j, component := range profile.Components {
 				composeComp, _ := component.AsApplicationDeploymentProfileComponent()
 				if composeComp.Name == "" {
@@ -813,79 +746,6 @@ func (s *AppPkgManager) validateApplicationDescription(
 	appPkgLogger.Debug("Application description validation passed",
 		"appId", appDesc.Id,
 		"deploymentProfilesCount", len(appDesc.DeploymentProfiles))
-
-	return nil
-}
-
-// storeSymphonyObjects stores the converted Symphony objects in the appropriate systems
-func (s *AppPkgManager) storeSymphonyObjects(
-	ctx context.Context,
-	catalog *model.CatalogState,
-	solution *model.SolutionState,
-	container *model.SolutionContainerState,
-	solutionsManager *solutions.SolutionsManager,
-	solutionContainerManager *solutioncontainers.SolutionContainersManager,
-	catalogsManager *catalogs.CatalogsManager) error {
-	appPkgLogger.Info("Storing Symphony objects",
-		"catalogId", catalog.ObjectMeta.Name,
-		"solutionId", solution.ObjectMeta.Name,
-		"containerId", container.ObjectMeta.Name)
-
-	// Store Catalog
-	appPkgLogger.Debug(
-		"Storing Catalog object",
-		"catalogId",
-		catalog.ObjectMeta.Name,
-	)
-	if err := catalogsManager.UpsertState(
-		ctx,
-		catalog.ObjectMeta.Name,
-		*catalog,
-	); err != nil {
-		appPkgLogger.Error("Failed to store Catalog object",
-			"catalogId", catalog.ObjectMeta.Name,
-			"error", err)
-		return fmt.Errorf("failed to store catalog: %w", err)
-	}
-
-	// Store Solution
-	appPkgLogger.Debug(
-		"Storing Solution object",
-		"solutionId",
-		solution.ObjectMeta.Name,
-	)
-	if err := solutionsManager.UpsertState(
-		ctx,
-		solution.ObjectMeta.Name,
-		*solution,
-	); err != nil {
-		appPkgLogger.Error("Failed to store Solution object",
-			"solutionId", solution.ObjectMeta.Name,
-			"error", err)
-		return fmt.Errorf("failed to store solution: %w", err)
-	}
-
-	// Store SolutionContainer
-	appPkgLogger.Debug(
-		"Storing SolutionContainer object",
-		"containerId",
-		container.ObjectMeta.Name,
-	)
-	if err := solutionContainerManager.UpsertState(
-		ctx,
-		container.ObjectMeta.Name,
-		*container,
-	); err != nil {
-		appPkgLogger.Error("Failed to store SolutionContainer object",
-			"containerId", container.ObjectMeta.Name,
-			"error", err)
-		return fmt.Errorf("failed to store solution container: %w", err)
-	}
-
-	appPkgLogger.Info("Successfully stored all Symphony objects",
-		"catalogId", catalog.ObjectMeta.Name,
-		"solutionId", solution.ObjectMeta.Name,
-		"containerId", container.ObjectMeta.Name)
 
 	return nil
 }
@@ -918,17 +778,6 @@ func (s *AppPkgManager) DeleteAppPkg(ctx context.Context, pkgId string) error {
 		"packageName", existingPkg.PackageRequest.Metadata.Name,
 		"currentStatus", existingPkg.PackageRequest.Status.State)
 
-	// Delete associated Symphony objects if they exist
-	if err := s.deleteSymphonyObjects(ctx, pkgId); err != nil {
-		appPkgLogger.Warn(
-			"Failed to delete Symphony objects, continuing with package deletion",
-			"packageId",
-			pkgId,
-			"error",
-			err,
-		)
-	}
-
 	// Delete package from database
 	if err := s.Database.DeleteAppPackage(ctx, pkgId); err != nil {
 		appPkgLogger.Error("Failed to delete package from database",
@@ -942,26 +791,6 @@ func (s *AppPkgManager) DeleteAppPkg(ctx context.Context, pkgId string) error {
 		"packageId", pkgId,
 		"deleteDuration", deleteDuration)
 
-	return nil
-}
-
-// deleteSymphonyObjects deletes associated Symphony objects
-func (s *AppPkgManager) deleteSymphonyObjects(
-	ctx context.Context,
-	pkgId string,
-) error {
-	appPkgLogger.Debug(
-		"Deleting associated Symphony objects",
-		"packageId",
-		pkgId,
-	)
-	// TODO: pending
-
-	appPkgLogger.Debug(
-		"Symphony objects deletion completed",
-		"packageId",
-		pkgId,
-	)
 	return nil
 }
 
@@ -1030,31 +859,3 @@ func (s *AppPkgManager) ListAppPkgs(
 
 	return result, nil
 }
-
-// // Add to appPkg.go
-// func (s *AppPkgManager) createErrorSymphonyObjects(
-// 	ctx context.Context,
-// 	appPkg ApplicationPackage,
-// 	err error) error {
-// 	rootResource := *appPkg.Package.Id
-// 	catalogName := rootResource + "-v-" + appPkg.Description.Metadata.Version
-// 	// Create minimal Symphony objects even on error
-// 	catalog := &model.CatalogState{
-// 		ObjectMeta: model.ObjectMeta{
-// 			Name:      catalogName,
-// 			Namespace: "default",
-// 		},
-// 		Spec: &model.CatalogSpec{
-// 			CatalogType:  "solution",
-// 			RootResource: rootResource,
-// 			Properties: map[string]interface{}{
-// 				"error":  err.Error(),
-// 				"status": "failed",
-// 			},
-// 		},
-// 	}
-
-// 	// Store error catalog
-// 	return s.storeSymphonyObjects(ctx, catalog, nil, nil,
-// 		s.SolutionsManager, s.SolutionContainerManager, s.CatalogsManager)
-// }

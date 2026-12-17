@@ -14,10 +14,11 @@ import (
 
 func readyPackage() ApplicationPackage {
 	id, description := "io.example.app", "Example application"
+	packageID := "package-id"
 	state := nbi.ApplicationPackageStatusStateONBOARDED
 	return ApplicationPackage{
-		Package:     nbi.ApplicationPackageManifestResp{Status: &nbi.ApplicationPackageStatus{State: &state}},
-		Description: &nbi.AppDescription{Id: &id, Metadata: nbi.AppDescriptionMetadata{Name: "Example", Version: "1.0.0", Description: &description}, DeploymentProfiles: []nbi.AppDeploymentProfile{{Type: nbi.AppDeploymentProfileTypeCompose}}},
+		Package:     nbi.ApplicationPackageManifestResp{Id: &packageID, Status: &nbi.ApplicationPackageStatus{State: &state}},
+		Description: &nbi.AppDescription{Id: &id, Metadata: nbi.AppDescriptionMetadata{Name: "Example", Version: "1.0.0", Description: &description}, DeploymentProfiles: []nbi.AppDeploymentProfile{{Key: "compose"}}},
 	}
 }
 
@@ -26,6 +27,8 @@ func TestCreateDeploymentRejectsUnavailablePackageWithoutWrites(t *testing.T) {
 		name   string
 		change func(*ApplicationPackage)
 	}{
+		{"absent package ID", func(p *ApplicationPackage) { p.Package.Id = nil }},
+		{"empty package ID", func(p *ApplicationPackage) { *p.Package.Id = "" }},
 		{"absent status", func(p *ApplicationPackage) { p.Package.Status = nil }},
 		{"absent state", func(p *ApplicationPackage) { p.Package.Status.State = nil }},
 		{"pending", func(p *ApplicationPackage) { *p.Package.Status.State = nbi.ApplicationPackageStatusStatePENDING }},
@@ -41,15 +44,21 @@ func TestCreateDeploymentRejectsUnavailablePackageWithoutWrites(t *testing.T) {
 		t.Run(tc.name, func(t *testing.T) {
 			p := readyPackage()
 			tc.change(&p)
-			// A nil database and transformer make any access before validation fail.
-			manager := &DeploymentManager{}
+
+			store := &memorystate.MemoryStateProvider{}
+			require.NoError(t, store.Init(memorystate.MemoryStateProviderConfig{}))
+			db := NewMargoDatabase(&contexts.ManagerContext{Logger: logger.NewLogger("coa.runtime")}, deploymentManagerPublisherGroup, store)
+			manager := &DeploymentManager{database: db, tranformer: NewMargoTransformer()}
 			req := nbi.ApplicationDeploymentManifestRequest{Metadata: nbi.Metadata{Name: "trial"}}
+			req.Spec.DeploymentProfile.Key = "compose"
 			var err error
-			require.NotPanics(t, func() {
-				var result *nbi.ApplicationDeploymentManifestResp
-				result, err = manager.CreateDeployment(context.Background(), req, p)
-				require.Nil(t, result)
-			})
+			var result *nbi.ApplicationDeploymentManifestResp
+			require.NotPanics(t, func() { result, err = manager.CreateDeployment(context.Background(), req, p) })
+			rows, listErr := db.ListDeployments(context.Background())
+			require.NoError(t, listErr)
+			require.Empty(t, rows, "rejected packages must not create deployment rows")
+			require.Nil(t, result)
+
 			require.Error(t, err)
 			require.Equal(t, v1alpha2.Conflict, v1alpha2.GetErrorState(err))
 		})
@@ -63,7 +72,7 @@ func TestCreateDeploymentAcceptsOnboardedPackage(t *testing.T) {
 	req := nbi.ApplicationDeploymentManifestRequest{Metadata: nbi.Metadata{Name: "trial"}}
 	deviceID := "test-device"
 	req.Spec.DeviceRef = &nbi.ApplicationDeploymentSpec_DeviceRef{Id: &deviceID}
-	req.Spec.DeploymentProfile.Type = nbi.DeploymentExecutionProfileTypeCompose
+	req.Spec.DeploymentProfile.Key = "compose"
 	response, err := manager.CreateDeployment(context.Background(), req, readyPackage())
 	require.NoError(t, err)
 	row, err := manager.database.GetDeployment(context.Background(), *response.Id)
@@ -76,6 +85,22 @@ func TestMergeRejectsMissingDescriptionAndUnsupportedProfile(t *testing.T) {
 	require.Error(t, transformer.MergeWithAppPackage(nil, readyPackage()))
 	req := &nbi.ApplicationDeploymentManifestResp{}
 	require.Error(t, transformer.MergeWithAppPackage(req, ApplicationPackage{}))
-	req.Spec.DeploymentProfile.Type = nbi.DeploymentExecutionProfileTypeHelm
+	req.Spec.DeploymentProfile.Key = "unsupported"
 	require.Error(t, transformer.MergeWithAppPackage(req, readyPackage()))
+}
+
+func TestUnsupportedProfileIsBadRequestWithoutWrites(t *testing.T) {
+	store := &memorystate.MemoryStateProvider{}
+	require.NoError(t, store.Init(memorystate.MemoryStateProviderConfig{}))
+	db := NewMargoDatabase(&contexts.ManagerContext{Logger: logger.NewLogger("coa.runtime")}, deploymentManagerPublisherGroup, store)
+	manager := &DeploymentManager{database: db, tranformer: NewMargoTransformer()}
+	req := nbi.ApplicationDeploymentManifestRequest{Metadata: nbi.Metadata{Name: "trial"}}
+	req.Spec.DeploymentProfile.Key = "unsupported"
+	result, err := manager.CreateDeployment(context.Background(), req, readyPackage())
+	require.Nil(t, result)
+	require.Error(t, err)
+	require.Equal(t, v1alpha2.BadRequest, v1alpha2.GetErrorState(err))
+	rows, err := db.ListDeployments(context.Background())
+	require.NoError(t, err)
+	require.Empty(t, rows)
 }
