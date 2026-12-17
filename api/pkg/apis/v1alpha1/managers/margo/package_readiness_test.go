@@ -50,6 +50,8 @@ func TestCreateDeploymentRejectsUnavailablePackageWithoutWrites(t *testing.T) {
 			db := NewMargoDatabase(&contexts.ManagerContext{Logger: logger.NewLogger("coa.runtime")}, deploymentManagerPublisherGroup, store)
 			manager := &DeploymentManager{database: db, tranformer: NewMargoTransformer()}
 			req := nbi.ApplicationDeploymentManifestRequest{Metadata: nbi.Metadata{Name: "trial"}}
+			deviceID := "test-device"
+			req.Spec.DeviceRef = &nbi.ApplicationDeploymentSpec_DeviceRef{Id: &deviceID}
 			req.Spec.DeploymentProfile.Key = "compose"
 			var err error
 			var result *nbi.ApplicationDeploymentManifestResp
@@ -95,6 +97,8 @@ func TestUnsupportedProfileIsBadRequestWithoutWrites(t *testing.T) {
 	db := NewMargoDatabase(&contexts.ManagerContext{Logger: logger.NewLogger("coa.runtime")}, deploymentManagerPublisherGroup, store)
 	manager := &DeploymentManager{database: db, tranformer: NewMargoTransformer()}
 	req := nbi.ApplicationDeploymentManifestRequest{Metadata: nbi.Metadata{Name: "trial"}}
+	deviceID := "test-device"
+	req.Spec.DeviceRef = &nbi.ApplicationDeploymentSpec_DeviceRef{Id: &deviceID}
 	req.Spec.DeploymentProfile.Key = "unsupported"
 	result, err := manager.CreateDeployment(context.Background(), req, readyPackage())
 	require.Nil(t, result)
