@@ -28,7 +28,7 @@ func (p *bundleTestPublisher) Publish(_ string, _ v1alpha2.Event) error { return
 func TestBundlePublicationDoesNotHoldStorageLock(t *testing.T) {
 	db, store := newBundleTestDB(t)
 	seedBundle(t, db, store, "event-device", 5)
-	row := DeploymentBundleRow{DeviceClientId: "event-device", Manifest: sbi.UnsignedAppStateManifest{ManifestVersion: 6, Deployments: []sbi.DeploymentManifestRef{}}}
+	row := DeploymentBundleRow{WorkloadTargetID: "event-device", Manifest: sbi.UnsignedAppStateManifest{ManifestVersion: 6, Deployments: []sbi.DeploymentManifestRef{}}}
 	other := NewMargoDatabase(&contexts.ManagerContext{Logger: logger.NewLogger("coa.runtime")}, deviceManagerPublisherGroup, store)
 	called := false
 	db.MgrContext.PubsubProvider = &bundleTestPublisher{callback: func() error { called = true; return other.UpsertDeploymentBundle(context.Background(), row, false) }}
@@ -89,7 +89,7 @@ func TestBundleWriteFailurePreservesPreviousRevision(t *testing.T) {
 	db, store := newBundleTestDB(t)
 	seedBundle(t, db, store, "device", 5)
 	store.writeError = errors.New("write unavailable")
-	err := db.UpsertDeploymentBundle(context.Background(), DeploymentBundleRow{DeviceClientId: "device", Manifest: sbi.UnsignedAppStateManifest{ManifestVersion: 6}}, false)
+	err := db.UpsertDeploymentBundle(context.Background(), DeploymentBundleRow{WorkloadTargetID: "device", Manifest: sbi.UnsignedAppStateManifest{ManifestVersion: 6}}, false)
 	if err == nil {
 		t.Fatal("expected failed replacement")
 	}
@@ -103,7 +103,7 @@ func TestBundleRejectsLateOrConflictingWrites(t *testing.T) {
 	db, store := newBundleTestDB(t)
 	seedBundle(t, db, store, "device", 5)
 	for _, version := range []int{4, 5} {
-		err := db.UpsertDeploymentBundle(context.Background(), DeploymentBundleRow{DeviceClientId: "device", Manifest: sbi.UnsignedAppStateManifest{ManifestVersion: sbi.ManifestVersion(version)}, ArchivePath: "different"}, false)
+		err := db.UpsertDeploymentBundle(context.Background(), DeploymentBundleRow{WorkloadTargetID: "device", Manifest: sbi.UnsignedAppStateManifest{ManifestVersion: sbi.ManifestVersion(version)}, ArchivePath: "different"}, false)
 		if err == nil {
 			t.Errorf("accepted late/conflicting version %d", version)
 		}
@@ -124,7 +124,7 @@ func TestRebuildReadFailureDoesNotResetVersion(t *testing.T) {
 	db, store := newBundleTestDB(t)
 	seedBundle(t, db, store, "device", 5)
 	store.getError = errors.New("backend unavailable")
-	err := (&DeploymentBundleManager{Database: db}).rebuildTheBundleForDevice(context.Background(), "device")
+	err := (&DeploymentBundleManager{Database: db}).rebuildTheBundleForWorkloadTarget(context.Background(), "device")
 	if err == nil || store.writes.Load() != 0 || store.deletes.Load() != 0 {
 		t.Fatalf("rebuild mutated state on read failure: %v", err)
 	}
@@ -149,7 +149,7 @@ func newBundleTestDB(t *testing.T) (*MargoDatabase, *bundleTestStore) {
 
 func seedBundle(t *testing.T, db *MargoDatabase, s *bundleTestStore, device string, version int) {
 	t.Helper()
-	_, err := s.IStateProvider.Upsert(context.Background(), states.UpsertRequest{Metadata: db.bundleMetadata, Value: states.StateEntry{ID: device, Body: DeploymentBundleRow{DeviceClientId: device, Manifest: sbi.UnsignedAppStateManifest{ManifestVersion: sbi.ManifestVersion(version), Deployments: []sbi.DeploymentManifestRef{}}}}})
+	_, err := s.IStateProvider.Upsert(context.Background(), states.UpsertRequest{Metadata: db.bundleMetadata, Value: states.StateEntry{ID: device, Body: DeploymentBundleRow{WorkloadTargetID: device, Manifest: sbi.UnsignedAppStateManifest{ManifestVersion: sbi.ManifestVersion(version), Deployments: []sbi.DeploymentManifestRef{}}}}})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -170,7 +170,7 @@ func TestBundleReplacementNeverAppearsMissingToPoller(t *testing.T) {
 	}
 	done := make(chan error, 1)
 	go func() {
-		done <- db.UpsertDeploymentBundle(context.Background(), DeploymentBundleRow{DeviceClientId: "device", Manifest: sbi.UnsignedAppStateManifest{ManifestVersion: 6, Deployments: []sbi.DeploymentManifestRef{}}}, false)
+		done <- db.UpsertDeploymentBundle(context.Background(), DeploymentBundleRow{WorkloadTargetID: "device", Manifest: sbi.UnsignedAppStateManifest{ManifestVersion: 6, Deployments: []sbi.DeploymentManifestRef{}}}, false)
 	}()
 	select {
 	case <-entered:
@@ -257,7 +257,7 @@ func TestConcurrentBundleInitializationAndRebuildsKeepVersionsMonotonic(t *testi
 			defer wg.Done()
 			<-start
 			other := NewMargoDatabase(db.MgrContext, deploymentManagerPublisherGroup, store)
-			errs <- (&DeploymentBundleManager{Database: other}).rebuildTheBundleForDevice(context.Background(), "device")
+			errs <- (&DeploymentBundleManager{Database: other}).rebuildTheBundleForWorkloadTarget(context.Background(), "device")
 		}()
 	}
 	close(start)

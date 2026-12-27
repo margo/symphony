@@ -1,6 +1,6 @@
 # Margo bundle replacement and version ordering
 
-Replacing a device's bundle must not temporarily remove its state row. In the
+Replacing a workload target's bundle must not temporarily remove its state row. In the
 previous path, `UpsertDeploymentBundle` deleted the row and waited 500 ms before
 inserting the replacement. A concurrent `ShouldReplaceBundle` poll could see
 NotFound, create an initial version-1 bundle, and cause an already-synchronized
@@ -13,7 +13,7 @@ leave the old row present. Only typed NotFound permits first-time initialization
 transport errors and decode failures propagate without creating version 1.
 
 Version allocation, bundle construction and publication are serialized with
-first-time initialization for each device. Bounded striped locks are shared by
+first-time initialization for each workload target. Bounded striped locks are shared by
 NBI/SBI database wrappers in the same process. A separate write lock protects
 version checks against late cache/event writes. Older versions and same-version
 content changes are refused; exact same-version delivery is idempotent. Event
@@ -40,6 +40,8 @@ go vet ./pkg/apis/v1alpha1/managers/margo
 ```
 
 The gated-poller and concurrent-initialization/read-error regressions fail on
-unmodified main at `932ef320b6491da3ec484cf4aa2d69900dbb4445` (the full base SHA is
-recorded by the pull request). No running WFM or device database needs resetting
+the original base `932ef320b6491da3ec484cf4aa2d69900dbb4445`; the gated-poller
+case also reproduces on development `dfc5693d71ed7907a272fd732f50d8f5de461682`
+with the upstream `WorkloadTargetID` model. The focused workflow uses Go 1.25.10
+and the Sandbox commit pinned by api/go.mod, through a temporary modfile. No running WFM or device database needs resetting
 to run these tests.

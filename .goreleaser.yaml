@@ -123,7 +123,7 @@ release:
   make_latest: true
 
   header: |
-    ## This release targets the Margo spec version: {{ envOrDefault "MARGO_SPEC_VERSION" "latest" }}, which can be tracked here, https://github.com/margo/specification .
+    ## This release targets the Margo spec version: {{.Env.MARGO_SPEC_VERSION}}, which can be tracked here,  https://github.com/margo/specification/tree/v{{.Env.MARGO_SPEC_VERSION}} .
 
   footer: |
     **Full Changelog**: https://github.com/margo/symphony/compare/{{ .PreviousTag }}...{{ .Tag }}

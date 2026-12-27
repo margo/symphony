@@ -3,10 +3,7 @@ package margo
 import (
 	"encoding/json"
 
-	"github.com/eclipse-symphony/symphony/api/pkg/apis/v1alpha1/managers/catalogs"
 	"github.com/eclipse-symphony/symphony/api/pkg/apis/v1alpha1/managers/margo"
-	"github.com/eclipse-symphony/symphony/api/pkg/apis/v1alpha1/managers/solutioncontainers"
-	"github.com/eclipse-symphony/symphony/api/pkg/apis/v1alpha1/managers/solutions"
 	"github.com/eclipse-symphony/symphony/coa/pkg/apis/v1alpha2"
 	"github.com/eclipse-symphony/symphony/coa/pkg/apis/v1alpha2/managers"
 	"github.com/eclipse-symphony/symphony/coa/pkg/apis/v1alpha2/observability"
@@ -23,11 +20,8 @@ var workloadMgmtVendorLogger = logger.NewLogger("coa.runtime")
 
 type WorkloadMgmtVendor struct {
 	vendors.Vendor
-	AppPkgManager            *margo.AppPkgManager
-	DeploymentManager        *margo.DeploymentManager
-	SolutionsManager         *solutions.SolutionsManager
-	SolutionContainerManager *solutioncontainers.SolutionContainersManager
-	CatalogsManager          *catalogs.CatalogsManager
+	AppPkgManager     *margo.AppPkgManager
+	DeploymentManager *margo.DeploymentManager
 }
 
 func (self *WorkloadMgmtVendor) GetInfo() vendors.VendorInfo {
@@ -49,12 +43,6 @@ func (self *WorkloadMgmtVendor) Init(config vendors.VendorConfig, factories []ma
 			self.AppPkgManager = c
 		case *margo.DeploymentManager:
 			self.DeploymentManager = c
-		case *solutions.SolutionsManager:
-			self.SolutionsManager = c
-		case *catalogs.CatalogsManager:
-			self.CatalogsManager = c
-		case *solutioncontainers.SolutionContainersManager:
-			self.SolutionContainerManager = c
 		}
 	}
 	if self.AppPkgManager == nil {
@@ -62,15 +50,6 @@ func (self *WorkloadMgmtVendor) Init(config vendors.VendorConfig, factories []ma
 	}
 	if self.DeploymentManager == nil {
 		return v1alpha2.NewCOAError(nil, "margo deployment manager is not supplied", v1alpha2.MissingConfig)
-	}
-	if self.SolutionsManager == nil {
-		return v1alpha2.NewCOAError(nil, "solutions manager is not supplied", v1alpha2.MissingConfig)
-	}
-	if self.CatalogsManager == nil {
-		return v1alpha2.NewCOAError(nil, "catalogs manager is not supplied", v1alpha2.MissingConfig)
-	}
-	if self.SolutionContainerManager == nil {
-		return v1alpha2.NewCOAError(nil, "solutions container manager is not supplied", v1alpha2.MissingConfig)
 	}
 	return nil
 }
@@ -143,26 +122,10 @@ func (self *WorkloadMgmtVendor) onboardAppPkg(request v1alpha2.COARequest) v1alp
 	}
 
 	// Onboard app package
-	appPkg, err := self.AppPkgManager.OnboardAppPkg(pCtx, appPkgReq, self.SolutionsManager, self.SolutionContainerManager, self.CatalogsManager)
+	appPkg, err := self.AppPkgManager.OnboardAppPkg(pCtx, appPkgReq)
 	if err != nil {
 		return createErrorResponse(workloadMgmtVendorLogger, span, err, "Failed to onboard the app", v1alpha2.InternalError)
 	}
-
-	// catalogState, solutionState, solutionContainerState, err := c.AppPkgManager.ConvertApplicationDescriptionToSymphony(pCtx, *appPkg, margo.ApplicationDescription{}, nil)
-	// if err != nil {
-	// 	return createErrorResponse(workloadVendorLogger, span, err, "Failed to convert margo app to symphony objects", v1alpha2.InternalError)
-	// }
-
-	// if err := c.CatalogsManager.UpsertState(pCtx, catalogState.ObjectMeta.Name, *catalogState); err != nil {
-	// 	return createErrorResponse(workloadVendorLogger, span, err, "Failed to store the catalog", v1alpha2.InternalError)
-	// }
-	// if err := c.SolutionsManager.UpsertState(pCtx, solutionState.ObjectMeta.Name, *solutionState); err != nil {
-	// 	return createErrorResponse(workloadVendorLogger, span, err, "Failed to store the solution", v1alpha2.InternalError)
-	// }
-
-	// if err := c.SolutionContainerManager.UpsertState(pCtx, solutionContainerState.ObjectMeta.Name, *solutionContainerState); err != nil {
-	// 	return createErrorResponse(workloadVendorLogger, span, err, "Failed to store the solution container", v1alpha2.InternalError)
-	// }
 
 	// Create success response
 	return createSuccessResponse(span, v1alpha2.Accepted, appPkg)
