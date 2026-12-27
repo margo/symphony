@@ -423,6 +423,10 @@ func convertMargoSbiCharacteristicsToNbiCharacteristics(sbiCharacteristics []mar
 //   - ETags differ or
 //     no client ETag     → returns (true,  archivePath, manifest, etag, nil)  [200-equivalent]
 func (s *DeviceManager) ShouldReplaceBundle(ctx context.Context, workloadTargetID string, clientETag *string) (bool, string, *margoStdAPI.UnsignedAppStateManifest, string, error) {
+	lock := &bundleLocks[bundleLockIndex(workloadTargetID)].generation
+	lock.Lock()
+	defer lock.Unlock()
+
 	deviceLogger.InfofCtx(ctx, "ShouldReplaceBundle: Processing request for workloadTarget: %s", workloadTargetID)
 
 	// Log client's ETag if provided
@@ -436,6 +440,9 @@ func (s *DeviceManager) ShouldReplaceBundle(ctx context.Context, workloadTargetI
 	bundleArchivePath, bundleManifest, err := s.GetBundle(ctx, workloadTargetID, nil)
 	// Log the return values from GetBundle
 	if err != nil {
+		if !bundleNotFound(err) {
+			return false, "", nil, "", fmt.Errorf("failed to read deployment bundle: %w", err)
+		}
 		deviceLogger.InfofCtx(ctx, "ShouldReplaceBundle: GetBundle returned error: %v", err)
 		deviceLogger.InfofCtx(ctx, "ShouldReplaceBundle: No bundle found for workloadTarget %s, creating initial empty bundle", workloadTargetID)
 

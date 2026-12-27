@@ -152,6 +152,11 @@ func (s *DeploymentBundleManager) deleteObjectFromCache(topic string, event v1al
 }
 
 func (s *DeploymentBundleManager) rebuildTheBundleForWorkloadTarget(ctx context.Context, workloadTargetID string) error {
+	// Serialize version allocation with SBI initialization for this target.
+	lock := &bundleLocks[bundleLockIndex(workloadTargetID)].generation
+	lock.Lock()
+	defer lock.Unlock()
+
 	deploymentBundleLogger.InfofCtx(ctx, "rebuildTheBundleForWorkloadTarget: Starting bundle rebuild for worklaodTarget %s", workloadTargetID)
 
 	// Use uint64 for all version calculations
@@ -160,6 +165,9 @@ func (s *DeploymentBundleManager) rebuildTheBundleForWorkloadTarget(ctx context.
 
 	// Check for existing bundle to increment version
 	existingBundle, err := s.Database.GetDeploymentBundle(ctx, workloadTargetID)
+	if err != nil && !bundleNotFound(err) {
+		return fmt.Errorf("failed to read bundle before rebuild: %w", err)
+	}
 	if err == nil && existingBundle != nil {
 		// CAST: float32 to uint64 for increment operation
 		manifestVersionInt = uint64(existingBundle.Manifest.ManifestVersion) + 1
