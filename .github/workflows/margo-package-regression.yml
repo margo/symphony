@@ -31,7 +31,7 @@ jobs:
       - uses: actions/checkout@v4
         with:
           repository: margo/sandbox
-          ref: 3239ba39cc531f9171126b955818757e4b19e733
+          ref: d87507fd66b89d0c8d46e5159db53a47cf9f7384
           path: .ci/sandbox
       - uses: actions/setup-go@v5
         with:
