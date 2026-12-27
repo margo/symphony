@@ -4,6 +4,7 @@ import (
 	"context"
 	"encoding/json"
 	"fmt"
+	"strings"
 	"time"
 
 	"github.com/eclipse-symphony/symphony/api/pkg/apis/v1alpha1/validation"
@@ -152,14 +153,17 @@ func (s *DeploymentManager) deleteObjectFromCache(topic string, event v1alpha2.E
 
 // CreateDeployment handles the deployment of an application deployment.
 func (s *DeploymentManager) CreateDeployment(ctx context.Context, req margoNonStdAPI.ApplicationDeploymentManifestRequest, appPkg ApplicationPackage) (*margoNonStdAPI.ApplicationDeploymentManifestResp, error) {
-	
-    if appPkg.Description == nil || appPkg.Description.Id == nil {
-		deploymentLogger.ErrorfCtx(ctx, "CreateDeployment: application package has no valid description")
-		return nil, fmt.Errorf("application package is not ready for deployment: missing application description")
-	}
 
 	if req.Metadata.Name == "" {
 		return nil, fmt.Errorf("deployment name is required")
+	}
+
+	// Reject asynchronous/incomplete packages before logging, merging or state writes.
+	if appPkg.Package.Status == nil || appPkg.Package.Status.State == nil || *appPkg.Package.Status.State != margoNonStdAPI.ApplicationPackageStatusStateONBOARDED {
+		return nil, v1alpha2.NewCOAError(nil, "referenced application package is not onboarded", v1alpha2.Conflict)
+	}
+	if appPkg.Package.Id == nil || strings.TrimSpace(*appPkg.Package.Id) == "" || appPkg.Description == nil || appPkg.Description.Id == nil || strings.TrimSpace(*appPkg.Description.Id) == "" || strings.TrimSpace(appPkg.Description.Metadata.Version) == "" {
+		return nil, v1alpha2.NewCOAError(nil, "referenced application package has an incomplete identity or description", v1alpha2.Conflict)
 	}
 
 	deploymentLogger.InfofCtx(ctx, "CreateDeployment: packageId=%s appId=%s appName=%s version=%s",
@@ -168,14 +172,14 @@ func (s *DeploymentManager) CreateDeployment(ctx context.Context, req margoNonSt
 		appPkg.Description.Metadata.Name,
 		appPkg.Description.Metadata.Version)
 
-    deploymentLogger.InfofCtx(ctx, "CreateDeployment: Starting deployment process for '%s'", req.Metadata.Name)
+	deploymentLogger.InfofCtx(ctx, "CreateDeployment: Starting deployment process for '%s'", req.Metadata.Name)
 
 	// Create deployment response with clean builder
 	deployment := s.buildInitialDeployment(req)
 
 	// Process deployment profiles
 	if err := s.tranformer.MergeWithAppPackage(deployment, appPkg); err != nil {
-		return nil, fmt.Errorf("failed to process deployment profiles: %w", err)
+		return nil, v1alpha2.NewCOAError(err, "failed to process deployment profiles", v1alpha2.GetErrorState(err))
 	}
 
 	// Store in database (single call)

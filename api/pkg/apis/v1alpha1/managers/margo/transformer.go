@@ -4,6 +4,8 @@ import (
 	"encoding/json"
 	"fmt"
 
+	"github.com/eclipse-symphony/symphony/coa/pkg/apis/v1alpha2"
+
 	margoNonStdAPI "github.com/margo/sandbox/non-standard/generatedCode/wfm/nbi"
 	"github.com/margo/sandbox/standard/generatedCode/wfm/sbi"
 )
@@ -155,9 +157,12 @@ func (t *MargoTransformer) selectBoolPtr(preferred, fallback *bool) *bool {
 
 // MergeWithAppPackage handles profile merging with cleaner logic
 func (t *MargoTransformer) MergeWithAppPackage(req *margoNonStdAPI.ApplicationDeploymentManifestResp, appPkg ApplicationPackage) error {
+	if req == nil || appPkg.Description == nil {
+		return v1alpha2.NewCOAError(nil, "deployment and application description are required", v1alpha2.BadRequest)
+	}
 	targetProfile := t.findMatchingProfileInApp(req.Spec.DeploymentProfile.Key, appPkg.Description.DeploymentProfiles)
 	if targetProfile == nil {
-		return nil // No matching profile found, continue without merging
+		return v1alpha2.NewCOAError(nil, "requested deployment profile is not supplied by the application package", v1alpha2.BadRequest)
 	}
 
 	// as placement constraints are not a required field
