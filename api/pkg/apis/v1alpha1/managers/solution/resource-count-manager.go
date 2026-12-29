@@ -60,7 +60,7 @@ func (s *ResourceCountManager) Poll() []error {
 	// Call TargetsManager.ListState
 	targetStates, err := s.TargetsManager.ListState(ctx, "")
 	if err != nil {
-		log.ErrorCtx(ctx, "Failed to list targets: %v", err)
+		log.ErrorfCtx(ctx, "Failed to list targets: %v", err)
 		return []error{err}
 	}
 	resourceCounts["targets"] = len(targetStates)
@@ -68,7 +68,7 @@ func (s *ResourceCountManager) Poll() []error {
 	// Call InstancesManager.ListState (if available)
 	instanceStates, err := s.InstancesManager.ListState(ctx, "")
 	if err != nil {
-		log.ErrorCtx(ctx, "Failed to list instances: %v", err)
+		log.ErrorfCtx(ctx, "Failed to list instances: %v", err)
 		return []error{err}
 	}
 	resourceCounts["instances"] = len(instanceStates)
@@ -76,7 +76,7 @@ func (s *ResourceCountManager) Poll() []error {
 	// Call SolutionsManager.ListState (if available)
 	solutionStates, err := s.SolutionsManager.ListState(ctx, "")
 	if err != nil {
-		log.ErrorCtx(ctx, "Failed to list solutions: %v", err)
+		log.ErrorfCtx(ctx, "Failed to list solutions: %v", err)
 		return []error{err}
 	}
 	resourceCounts["solutions"] = len(solutionStates)
@@ -84,13 +84,13 @@ func (s *ResourceCountManager) Poll() []error {
 	// Call SolutionContainersManager.ListState (if available)
 	solutionContainerStates, err := s.SolutionContainersManager.ListState(ctx, "")
 	if err != nil {
-		log.ErrorCtx(ctx, "Failed to list solution containers: %v", err)
+		log.ErrorfCtx(ctx, "Failed to list solution containers: %v", err)
 		return []error{err}
 	}
 	resourceCounts["solutioncontainers"] = len(solutionContainerStates)
 
 	// Log the counts as a single string
-	log.InfofCtx(ctx, fmt.Sprintf(
+	log.InfofCtx(ctx, "%s", fmt.Sprintf(
 		"M (Inventory Count): Summary: Found %d instances, %d targets, %d solutions, and %d solution containers across all namespaces",
 		resourceCounts["instances"], resourceCounts["targets"], resourceCounts["solutions"], resourceCounts["solutioncontainers"],
 	))

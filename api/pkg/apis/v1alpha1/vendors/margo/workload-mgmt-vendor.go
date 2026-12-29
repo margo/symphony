@@ -183,8 +183,8 @@ func (self *WorkloadMgmtVendor) deleteAppPkg(request v1alpha2.COARequest) v1alph
 	defer span.End()
 
 	pkgId := request.Parameters["__id"]
-	workloadMgmtVendorLogger.InfofCtx(pCtx, "V (AppPkgMgmt): deleteAppPkg, method: %s, metadata: %s, path: %s, parameters: %s", request.Method,
-		pretty.Sprint(request.Metadata), pretty.Sprint(request.Route), pretty.Sprint(request.Parameters), "pkgId", pkgId)
+	workloadMgmtVendorLogger.InfofCtx(pCtx, "V (AppPkgMgmt): deleteAppPkg, method: %s, metadata: %s, path: %s, parameters: %s, pkgId: %s", request.Method,
+		pretty.Sprint(request.Metadata), pretty.Sprint(request.Route), pretty.Sprint(request.Parameters), pkgId)
 	err := self.AppPkgManager.DeleteAppPkg(pCtx, pkgId)
 	if err != nil {
 		return createErrorResponse(workloadMgmtVendorLogger, span, err, "Failed to delete the app package", v1alpha2.InternalError)
@@ -257,8 +257,8 @@ func (self *WorkloadMgmtVendor) deleteDeployment(request v1alpha2.COARequest) v1
 	defer span.End()
 
 	deploymentId := request.Parameters["__id"]
-	workloadMgmtVendorLogger.InfofCtx(pCtx, "V (WorkloadMgmt): deleteDeployment, method: %s, metadata: %s, path: %s, parameters: %s", request.Method,
-		pretty.Sprint(request.Metadata), pretty.Sprint(request.Route), pretty.Sprint(request.Parameters), "pkgId", deploymentId)
+	workloadMgmtVendorLogger.InfofCtx(pCtx, "V (WorkloadMgmt): deleteDeployment, method: %s, metadata: %s, path: %s, parameters: %s, pkgId: %s", request.Method,
+		pretty.Sprint(request.Metadata), pretty.Sprint(request.Route), pretty.Sprint(request.Parameters), deploymentId)
 	resp, err := self.DeploymentManager.DeleteDeployment(pCtx, deploymentId)
 	if err != nil {
 		return createErrorResponse(workloadMgmtVendorLogger, span, err, "Failed to delete the app deployment", v1alpha2.InternalError)

@@ -744,8 +744,8 @@ func getCurrentApplicationScope(ctx context.Context, instance model.InstanceStat
 	}
 	if target.Spec.SolutionScope != "" && target.Spec.SolutionScope != instance.Spec.Scope {
 		message := fmt.Sprintf(" M (Solution): target application scope: %s is inconsistent with instance scope: %s", target.Spec.SolutionScope, instance.Spec.Scope)
-		log.WarnfCtx(ctx, message)
-		observ_utils.EmitUserAuditsLogs(ctx, message)
+		log.WarnfCtx(ctx, "%s", message)
+		observ_utils.EmitUserAuditsLogs(ctx, "%s", message)
 	}
 	return instance.Spec.Scope
 }

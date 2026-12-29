@@ -550,7 +550,7 @@ func (s *StageManager) ResumeStage(ctx context.Context, status model.StageStatus
 			}
 			return nil, nil
 		} else {
-			log.InfoCtx(ctx, " M (Stage): ResumeStage: updating pending sites %v for activation %s stage %s", newSites, activation, stage)
+			log.InfofCtx(ctx, " M (Stage): ResumeStage: updating pending sites %v for activation %s stage %s", newSites, activation, stage)
 			p.Sites = newSites
 			// TODO: clean up the remote job status entry for multi-site
 			_, err := s.StateProvider.Upsert(ctx, states.UpsertRequest{
@@ -580,7 +580,7 @@ func (s *StageManager) HandleDirectTriggerEvent(ctx context.Context, triggerData
 	defer observ_utils.CloseSpanWithError(span, &err)
 	defer observ_utils.EmitUserDiagnosticsLogs(ctx, &err)
 
-	log.InfoCtx(ctx, " M (Stage): HandleDirectTriggerEvent for campaign %s, activation %s, stage %s", triggerData.Campaign, triggerData.Activation, triggerData.Stage)
+	log.InfofCtx(ctx, " M (Stage): HandleDirectTriggerEvent for campaign %s, activation %s, stage %s", triggerData.Campaign, triggerData.Activation, triggerData.Stage)
 
 	status := model.StageStatus{
 		Stage:     "",
@@ -708,7 +708,7 @@ func (s *StageManager) HandleTriggerEvent(ctx context.Context, campaign model.Ca
 	defer observ_utils.CloseSpanWithError(span, &err)
 	defer observ_utils.EmitUserDiagnosticsLogs(ctx, &err)
 
-	log.InfofCtx(ctx, " M (Stage): HandleTriggerEvent for campaign %s, activation %s, stage %s, selfDriving %s", triggerData.Campaign, triggerData.Activation, triggerData.Stage, campaign.SelfDriving)
+	log.InfofCtx(ctx, " M (Stage): HandleTriggerEvent for campaign %s, activation %s, stage %s, selfDriving %t", triggerData.Campaign, triggerData.Activation, triggerData.Stage, campaign.SelfDriving)
 	status := model.StageStatus{
 		Stage:         triggerData.Stage,
 		NextStage:     "",

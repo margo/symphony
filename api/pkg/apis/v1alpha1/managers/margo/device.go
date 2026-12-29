@@ -336,7 +336,7 @@ func (dm *DeviceManager) OnboardWorkloadTarget(ctx context.Context, targetSpiffe
 	}
 
 	// Log successful onboarding
-	deviceLogger.InfofCtx(context.Background(), "successfully onboarded workload target for workloadTargetId", workloadTargetID)
+	deviceLogger.InfofCtx(context.Background(), "successfully onboarded workload target for workloadTargetId %s", workloadTargetID)
 
 	return nil
 }
@@ -568,7 +568,7 @@ func (s *DeviceManager) GetBundle(ctx context.Context, workloadTargetID string, 
 	}
 
 	bundleVersionInt := uint64(bundle.Manifest.ManifestVersion)
-	deviceLogger.InfofCtx(ctx, "GetBundle: Found bundle with digest %s, version: %d, deployments: %d, sizeBytes: %d",
+	deviceLogger.InfofCtx(ctx, "GetBundle: Found bundle with digest %s, version: %d, deployments: %d, sizeBytes: %.0f",
 		*bundle.Manifest.Bundle.Digest, bundleVersionInt, len(bundle.Manifest.Deployments), *bundle.Manifest.Bundle.SizeBytes)
 	return bundle.ArchivePath, &bundle.Manifest, nil
 }
@@ -644,12 +644,12 @@ func (s *DeviceManager) GetWorkloadTargetProfile(ctx context.Context, workloadTa
 func (s *DeviceManager) GetWorkloadTargetUsingId(ctx context.Context, workloadTargetId string) (*WorkloadTargetDatabaseRow, error) {
 	workloadTarget, err := s.Database.GetWorkloadTarget(ctx, workloadTargetId)
 	if err != nil {
-		deviceLogger.ErrorfCtx(ctx, "GetWorkloadTargetUsingId: Failed to get workloadTarget %s: %v", workloadTarget, err)
+		deviceLogger.ErrorfCtx(ctx, "GetWorkloadTargetUsingId: Failed to get workloadTarget %s: %v", workloadTargetId, err)
 		return nil, err
 	}
 
 	if workloadTarget == nil {
-		deviceLogger.ErrorfCtx(ctx, "GetWorkloadTargetUsingId: workloadTarget %s not found", workloadTarget)
+		deviceLogger.ErrorfCtx(ctx, "GetWorkloadTargetUsingId: workloadTarget %s not found", workloadTargetId)
 		return nil, fmt.Errorf("workloadTarget %s not found", workloadTargetId)
 	}
 

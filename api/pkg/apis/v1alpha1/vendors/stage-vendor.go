@@ -251,7 +251,7 @@ func (s *StageVendor) Init(config vendors.VendorConfig, factories []managers.IMa
 				campaignName := api_utils.ConvertReferenceToObjectName(campaign)
 				campaign, err := s.CampaignsManager.GetState(ctx, campaignName, namespace)
 				if err != nil {
-					sLog.ErrorfCtx(ctx, "V (Stage): failed to get campaign spec '%s': %v", campaign, err)
+					sLog.ErrorfCtx(ctx, "V (Stage): failed to get campaign spec '%s': %v", campaignName, err)
 					return err
 				}
 				if campaign.Spec.SelfDriving {
